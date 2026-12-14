@@ -2,6 +2,7 @@ import Foundation
 import TableProConnectionLibrary
 
 enum PreferenceKeys {
+    static let selectSingleCellOnClick = DefaultsKey<Bool>("com.TablePro.dataGrid.selectSingleCellOnClick")
     static let linkedFolders = JSONDefaultsKey<[LinkedFolder]>("com.TablePro.linkedFolders")
     static let linkedSQLFolders = JSONDefaultsKey<[LinkedSQLFolder]>("com.TablePro.linkedSQLFolders")
     static let selectedSettingsPane = DefaultsKey<String>("com.TablePro.settings.selectedPane")
@@ -30,6 +31,7 @@ enum PreferenceKeys {
     static let transientConnectionIds = JSONDefaultsKey<[UUID]>("com.TablePro.connections.transientIds")
 
     static let registeredKeyNames: [String] = [
+        selectSingleCellOnClick.name,
         connectionListSortMode.name,
         connectionListFavoritesOrder.name,
         connectionListShowsRecent.name,

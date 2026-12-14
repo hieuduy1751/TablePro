@@ -549,22 +549,34 @@ final class RowEditingCoordinator: ObservableObject {
         )
     }
 
-    func copyRowsAsJson(_ rowIDs: [RowID]) {
-        guard let (tab, _) = parent.tabManager.selectedTabAndIndex, !rowIDs.isEmpty else { return }
-        guard parent.unloadedValuesAreLoaded(rowIDs: rowIDs, retry: { [weak self] in
-            self?.copyRowsAsJson(rowIDs)
+    func copyRowsAsJson(_ rowIDs: [RowID], completion: (@MainActor (Int) -> Void)? = nil) {
+        guard let (tab, _) = parent.tabManager.selectedTabAndIndex, !rowIDs.isEmpty else {
+            completion?(0)
+            return
+        }
+        let columns = presentedColumnIndices(tabId: tab.id)
+        guard parent.unloadedValuesAreLoaded(rowIDs: rowIDs, columns: IndexSet(columns), onFailure: {
+            completion?(0)
+        }, retry: { [weak self] in
+            self?.copyRowsAsJson(rowIDs, completion: completion)
         }) else { return }
         let model = parent.gridModel(forTab: tab.id)
         let tableRows = parent.tabSessionRegistry.tableRows(for: tab.id)
+        let selectedDisplayIndices = Set(rowIDs.compactMap { model.displayIndex(of: $0) })
+        // The serializer uses an empty set for an all-rows export, not an empty selection.
+        guard !selectedDisplayIndices.isEmpty else {
+            completion?(0)
+            return
+        }
         let output = ResultJsonSerializer.serialize(
             tableRows: tableRows,
             displayIDs: model.displayedRowIDs,
-            selectedDisplayIndices: Set(rowIDs.compactMap { model.displayIndex(of: $0) }),
+            selectedDisplayIndices: selectedDisplayIndices,
             defaultedCells: parent.changeManager(forTab: tab.id).defaultedCells(in: tableRows),
-            columns: VisibleColumnProjection(indices: presentedColumnIndices(tabId: tab.id))
+            columns: VisibleColumnProjection(indices: columns)
         )
-        guard output.rowCount > 0 else { return }
-        ClipboardService.shared.writeText(output.json)
+        if output.rowCount > 0 { ClipboardService.shared.writeText(output.json) }
+        completion?(output.rowCount)
     }
 
     // The columns the grid presents, in its order: hidden ones go, moved ones follow.

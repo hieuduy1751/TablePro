@@ -14,6 +14,51 @@ import TableProPluginKit
 import Testing
 
 struct QueryResultPresentationTests {
+    @Test("Query Output leaves the rows and view mode available when returning to Results")
+    func queryOutputSelection() {
+        var inputs = QueryResultInputs()
+        inputs.tabType = .table
+        inputs.tableName = "plans"
+        inputs.loadedRowCount = 3
+        inputs.loadedColumnCount = 2
+        inputs.isFilterPanelVisible = true
+        inputs.showsQueryOutput = true
+        #expect(QueryResultPresentation(inputs: inputs).content == .queryOutput)
+        #expect(!QueryResultPresentation(inputs: inputs).showsFilterChrome)
+        inputs.showsQueryOutput = false
+        #expect(QueryResultPresentation(inputs: inputs).content == .grid)
+    }
+
+    @Test("Output logs actual timing, server messages and failures without inventing a fetching time")
+    func queryOutputTranscript() {
+        var transcript = QueryOutputLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let select = QueryHistoryRecordRequest(
+            query: "select * from plans", connectionId: UUID(), databaseName: "postgres", databaseType: .postgresql,
+            schemaName: "public", source: .editor, executionTime: 1.25, rowCount: 21, wasSuccessful: true,
+            timing: PluginQueryTiming(total: 1.25, firstRow: 0.25, server: 0.1)
+        )
+        transcript.append(
+            select, finishedAt: now, connectedAt: now.addingTimeInterval(-5), rowsAffected: nil,
+            serverOutput: PluginServerOutput(lines: ["NOTICE: loaded"], isTruncated: false)
+        )
+        #expect(transcript.text.contains("postgres.public> select * from plans"))
+        #expect(transcript.text.contains("Connected"))
+        #expect(transcript.text.contains("21 rows retrieved"))
+        #expect(transcript.text.contains("execution:"))
+        #expect(transcript.text.contains("fetching:"))
+        #expect(transcript.text.contains("NOTICE: loaded"))
+
+        var failed = QueryOutputLog()
+        let invalid = QueryHistoryRecordRequest(
+            query: "select bad", connectionId: UUID(), databaseName: "", databaseType: .postgresql,
+            source: .editor, executionTime: 0, rowCount: -1, wasSuccessful: false, errorMessage: "column does not exist"
+        )
+        failed.append(invalid, finishedAt: now, connectedAt: nil, rowsAffected: nil, serverOutput: .none)
+        #expect(failed.text.contains("Error: column does not exist"))
+        #expect(!failed.text.contains("fetching:"))
+    }
+
     @Test("A fresh query tab shows nothing rather than an empty grid")
     func idleTab() {
         let presentation = QueryResultPresentation(inputs: QueryResultInputs())

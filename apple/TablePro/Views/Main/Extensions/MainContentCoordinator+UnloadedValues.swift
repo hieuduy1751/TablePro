@@ -56,6 +56,7 @@ extension MainContentCoordinator {
     func unloadedValuesAreLoaded(
         rowIDs: [RowID],
         columns: IndexSet? = nil,
+        onFailure: (@MainActor () -> Void)? = nil,
         retry: @escaping @MainActor () -> Void
     ) -> Bool {
         guard let tab = tabManager.selectedTab else { return true }
@@ -73,6 +74,7 @@ extension MainContentCoordinator {
             guard loaded, self.tabManager.selectedTabId == tabId,
                   self.tabSessionRegistry.session(for: tabId)?.bufferEpoch == epoch else {
                 NSSound.beep()
+                onFailure?()
                 return
             }
             retry()

@@ -151,7 +151,8 @@ extension QueryExecutionCoordinator {
                 executionTime: executionTime,
                 rowCount: rowCount,
                 planCapture: captured.capture,
-                timing: timing
+                timing: timing,
+                serverOutput: serverOutput
             ),
             tabId: tabId
         )

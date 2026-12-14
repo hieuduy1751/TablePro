@@ -94,12 +94,12 @@ internal enum RowGenerationColumnReader {
         return definition.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    private static func hasDefault(_ info: ColumnInfo) -> Bool {
+    static func hasDefault(_ info: ColumnInfo) -> Bool {
         guard let value = info.defaultValue?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return false }
         return !ColumnDefaultLiteral.isNull(value)
     }
 
-    private static func ownership(
+    static func ownership(
         of info: ColumnInfo,
         family: SQLTypeFamily,
         primaryKey: [String],

@@ -22,6 +22,7 @@ struct ResultSetMenu: View {
     let model: ResultSetMenuModel
     let isSpelledOut: Bool
     let actions: ResultSetActions
+    var symbolOnly = false
 
     var body: some View {
         Menu {
@@ -57,7 +58,11 @@ struct ResultSetMenu: View {
                     Image(systemName: "pin.fill")
                         .imageScale(.small)
                 }
-                Text(isSpelledOut ? model.title : model.compactTitle)
+                if symbolOnly {
+                    Image(systemName: "ellipsis.circle")
+                } else {
+                    Text(isSpelledOut ? model.title : model.compactTitle)
+                }
             }
             .accessibilityLabel(model.title)
         }

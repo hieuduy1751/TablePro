@@ -10,11 +10,13 @@ import SwiftUI
 struct ResultSetTabBar: View {
     let model: ResultSetMenuModel
     let actions: ResultSetActions
+    var outputSelection: Binding<Bool>?
+    var showsResultMenu = true
 
     var body: some View {
         VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
-                if model.offersTabs {
+                if model.offersTabs || outputSelection != nil && model.total <= ResultSetMenuModel.maximumTabCount {
                     row(showsTabs: true, isSpelledOut: true)
                     row(showsTabs: true, isSpelledOut: false)
                 }
@@ -31,13 +33,36 @@ struct ResultSetTabBar: View {
 
     private func row(showsTabs: Bool, isSpelledOut: Bool) -> some View {
         HStack(spacing: StatusBarChrome.clusterSpacing) {
-            if showsTabs {
+            if showsTabs || outputSelection != nil {
                 // SwiftUI sets a hosted control's size from its environment, so it is set here and not in the control.
-                ResultSetTabs(model: model, onActivate: actions.activate)
+                ResultSetTabs(
+                    model: showsTabs ? model : ResultSetMenuModel(entries: [], activeOrdinal: 0, total: 0),
+                    onActivate: { id in
+                        outputSelection?.wrappedValue = false
+                        actions.activate(id)
+                    },
+                    outputSelection: outputSelection
+                )
                     .controlSize(.small)
             }
             Spacer(minLength: 0)
-            ResultSetMenu(model: model, isSpelledOut: isSpelledOut, actions: actions)
+            if showsResultMenu, !model.isEmpty {
+                ResultSetMenu(
+                    model: model,
+                    isSpelledOut: isSpelledOut,
+                    actions: ResultSetActions(
+                        activate: { id in
+                            outputSelection?.wrappedValue = false
+                            actions.activate(id)
+                        },
+                        togglePin: actions.togglePin,
+                        compare: actions.compare,
+                        close: actions.close,
+                        closeOthers: actions.closeOthers
+                    ),
+                    symbolOnly: showsTabs && outputSelection != nil
+                )
+            }
         }
     }
 }
@@ -45,6 +70,7 @@ struct ResultSetTabBar: View {
 struct ResultSetTabs: NSViewRepresentable {
     let model: ResultSetMenuModel
     let onActivate: (UUID) -> Void
+    var outputSelection: Binding<Bool>?
 
     func makeNSView(context: Context) -> ResultSetTabsControl {
         ResultSetTabsControl()
@@ -52,7 +78,8 @@ struct ResultSetTabs: NSViewRepresentable {
 
     func updateNSView(_ control: ResultSetTabsControl, context: Context) {
         control.onActivate = onActivate
-        control.apply(model)
+        control.onOutputSelection = outputSelection.map { selection in { selection.wrappedValue = $0 } }
+        control.apply(model, isShowingOutput: outputSelection?.wrappedValue)
     }
 
     // Always the width every tab needs, so `ViewThatFits` gives up the tabs rather than squeezing them.
@@ -65,8 +92,10 @@ struct ResultSetTabs: NSViewRepresentable {
 @MainActor
 final class ResultSetTabsControl: NSSegmentedControl {
     var onActivate: ((UUID) -> Void)?
+    var onOutputSelection: ((Bool) -> Void)?
     private var resultIds: [UUID] = []
     private var activeIndex = -1
+    private var includesOutput = false
 
     init() {
         super.init(frame: .zero)
@@ -83,20 +112,40 @@ final class ResultSetTabsControl: NSSegmentedControl {
         fatalError("ResultSetTabsControl does not support NSCoder init")
     }
 
-    func apply(_ model: ResultSetMenuModel) {
-        if segmentCount != model.entries.count {
-            segmentCount = model.entries.count
+    func apply(_ model: ResultSetMenuModel, isShowingOutput: Bool? = nil) {
+        includesOutput = isShowingOutput != nil
+        let offset = includesOutput ? 1 : 0
+        let count = includesOutput ? offset + max(1, model.entries.count) : model.entries.count
+        if segmentCount != count {
+            segmentCount = count
+        }
+        if includesOutput {
+            setLabel(String(localized: "Output"), forSegment: 0)
+            setImage(Self.outputImage, forSegment: 0)
+            setToolTip(String(localized: "Show query output"), forSegment: 0)
+            if model.entries.isEmpty {
+                setLabel(String(localized: "Results"), forSegment: 1)
+                setImage(Self.resultImage, forSegment: 1)
+                setToolTip(String(localized: "Show results"), forSegment: 1)
+            }
         }
         for (index, entry) in model.entries.enumerated() {
+            let segment = index + offset
             let title = model.tabTitle(of: entry)
-            if label(forSegment: index) != title {
-                setLabel(title, forSegment: index)
+            if label(forSegment: segment) != title {
+                setLabel(title, forSegment: segment)
             }
-            setImage(entry.isPinned ? Self.pinImage : nil, forSegment: index)
-            setToolTip(model.displayLabel(of: entry), forSegment: index)
+            setImage(entry.isPinned ? Self.pinImage : (includesOutput ? Self.resultImage : nil), forSegment: segment)
+            setToolTip(model.displayLabel(of: entry), forSegment: segment)
         }
         resultIds = model.entries.map(\.id)
-        activeIndex = model.entries.firstIndex(where: \.isActive) ?? -1
+        if isShowingOutput == true {
+            activeIndex = 0
+        } else if let index = model.entries.firstIndex(where: \.isActive) {
+            activeIndex = index + offset
+        } else {
+            activeIndex = includesOutput ? 1 : -1
+        }
         selectedSegment = activeIndex
     }
 
@@ -104,12 +153,28 @@ final class ResultSetTabsControl: NSSegmentedControl {
         let chosen = selectedSegment
         // The model decides which tab is lit, so a switch the discard prompt cancels leaves the current one selected.
         selectedSegment = activeIndex
-        guard resultIds.indices.contains(chosen), chosen != activeIndex else { return }
-        onActivate?(resultIds[chosen])
+        guard chosen >= 0, chosen != activeIndex else { return }
+        if includesOutput, chosen == 0 {
+            onOutputSelection?(true)
+        } else if includesOutput, resultIds.isEmpty {
+            onOutputSelection?(false)
+        } else {
+            let index = chosen - (includesOutput ? 1 : 0)
+            guard resultIds.indices.contains(index) else { return }
+            onActivate?(resultIds[index])
+        }
     }
 
     private static let pinImage = NSImage(
         systemSymbolName: "pin.fill",
         accessibilityDescription: String(localized: "Pinned")
+    )?.withSymbolConfiguration(NSImage.SymbolConfiguration(scale: .small))
+
+    private static let outputImage = NSImage(
+        systemSymbolName: "terminal", accessibilityDescription: nil
+    )?.withSymbolConfiguration(NSImage.SymbolConfiguration(scale: .small))
+
+    private static let resultImage = NSImage(
+        systemSymbolName: "tablecells", accessibilityDescription: nil
     )?.withSymbolConfiguration(NSImage.SymbolConfiguration(scale: .small))
 }

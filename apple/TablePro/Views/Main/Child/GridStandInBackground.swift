@@ -12,7 +12,7 @@ internal extension QueryResultContent {
         switch self {
         case .idle, .executing, .noRows, .statementSucceeded, .serverOutput, .unavailable, .failed:
             return true
-        case .structure, .queryPlan, .chart, .map, .json, .grid:
+        case .structure, .queryPlan, .queryOutput, .chart, .map, .json, .grid:
             return false
         }
     }

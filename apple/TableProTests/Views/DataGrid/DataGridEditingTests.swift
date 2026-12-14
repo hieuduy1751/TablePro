@@ -161,6 +161,30 @@ struct DataGridEditingTests {
 
     // MARK: - Field lifecycle
 
+    @Test("Accepting an inline UUID suggestion replaces the draft in one edit")
+    func acceptInlineUUID() async throws {
+        let original = "24e3ded7-7861-4e7a-b0fa-34a161a077b5"
+        let grid = EditingGrid(rows: TableRows.from(
+            queryRows: [[.text(original)], [.null]],
+            columns: ["id"],
+            columnTypes: [.text(rawType: "varchar")]
+        ))
+        defer { grid.tearDown() }
+        #expect(grid.controller.beginEditingCell(row: 1, displayColumn: 0))
+        grid.type("gen")
+        #expect(grid.controller.uuidSuggestionCell(for: .v4) != nil)
+        grid.controller.acceptUUIDSuggestion(.v4)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+
+        let value = try #require(grid.owner.committedValues.first?.asText)
+        #expect(UUID(uuidString: value) != nil)
+        #expect(value != original)
+        #expect(grid.owner.commits.count == 1)
+        #expect(grid.owner.tableRows.value(at: 0, column: 0) == .text(original))
+    }
+
     @Test("Beginning an edit mounts the field in that one cell and hands it the field editor")
     func beginMountsTheField() throws {
         let grid = EditingGrid()

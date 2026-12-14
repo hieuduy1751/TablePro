@@ -578,21 +578,62 @@ struct MainEditorContentView: View {
             } else {
                 Color.clear
                     .onAppear {
-                        coordinator.structureSessions[tab.id] = StructureEditingSession(
-                            identity: identity,
-                            connection: connection,
-                            databaseName: scope?.database ?? "",
-                            schemaName: scope?.schema,
-                            isSessionBound: scope?.isSessionBound ?? false,
-                            tableName: tableName,
-                            objectKind: tab.tableContext.resolvedObjectKind(),
-                            serverSupport: StructureServerSupport.forConnection(connection.id)
-                        )
+                        _ = structureSession(tab: tab, tableName: tableName)
                     }
             }
         }
         .id(tab.id)
         .frame(maxHeight: .infinity)
+    }
+
+    private func structureSession(tab: QueryTab, tableName: String) -> StructureEditingSession {
+        let scope = structureScope(for: tab)
+        let binding = scope?.isSessionBound == true ? "#session" : ""
+        let identity = "\(scope?.qualifiedDescription ?? "").\(tableName)\(binding)"
+        if let session = coordinator.structureSessions[tab.id], session.identity == identity { return session }
+        let session = StructureEditingSession(
+            identity: identity,
+            connection: connection,
+            databaseName: scope?.database ?? "",
+            schemaName: scope?.schema,
+            isSessionBound: scope?.isSessionBound ?? false,
+            tableName: tableName,
+            objectKind: tab.tableContext.resolvedObjectKind(),
+            serverSupport: StructureServerSupport.forConnection(connection.id)
+        )
+        coordinator.structureSessions[tab.id] = session
+        return session
+    }
+
+    private func resultToolbar(tab: QueryTab, content: QueryResultContent) -> AnyView? {
+        switch content {
+        case .grid, .noRows, .json, .chart, .map, .serverOutput, .unavailable:
+            break
+        default:
+            return nil
+        }
+        guard let actions = coordinator.commandActions else { return nil }
+        let model = coordinator.gridModel(forTab: tab.id)
+        return AnyView(StatusBarModelReader(model: model) { selectedRowCount in
+            let ddl = tab.tabType == .table ? tab.tableContext.tableName : nil
+            ResultGridToolbar(
+                coordinator: coordinator,
+                actions: actions,
+                tab: tab,
+                showsGrid: content == .grid,
+                hasSelectedRows: selectedRowCount > 0,
+                hasPendingRows: changeManager.hasChanges,
+                onDDL: ddl.map { tableName in
+                    {
+                        guard tabManager.selectedTabId == tab.id else { return }
+                        let session = structureSession(tab: tab, tableName: tableName)
+                        session.pane = .ddl
+                        actions.setResultsViewMode(.structure)
+                    }
+                }
+            )
+        }
+        .id(ObjectIdentifier(model)))
     }
 
     @ViewBuilder
@@ -601,12 +642,9 @@ struct MainEditorContentView: View {
         let presentation = resultPresentation(for: tab, rows: rows)
 
         VStack(spacing: 0) {
-            if presentation.resultSetChooser == .tabRow {
-                ResultSetTabBar(
-                    model: resultSetMenuModel(for: tab, placedIn: .tabRow),
-                    actions: resultSetActions(for: tab)
-                )
-            }
+            resultOutputBar(tab: tab)
+
+            resultToolbar(tab: tab, content: presentation.content)
 
             if presentation.showsErrorBanner {
                 executionErrorBanner(tab: tab)
@@ -686,6 +724,17 @@ struct MainEditorContentView: View {
             }
         case .executing:
             ExecutingResultPane()
+        case .queryOutput:
+            let log = tab.execution.outputLog.text
+            if log.isEmpty {
+                StatePane(.empty(PaneState.Empty(
+                    title: String(localized: "No Query Output"),
+                    message: String(localized: "Run a query to see its output here."),
+                    systemImage: "terminal"
+                )))
+            } else {
+                ServerOutputTextView(text: log, accessibilityName: String(localized: "Query output"))
+            }
         case let .structure(tableName):
             structureContent(tab: tab, tableName: tableName)
         case .queryPlan:
@@ -795,6 +844,7 @@ struct MainEditorContentView: View {
         inputs.viewMode = tab.display.resultsViewMode
         inputs.tableName = tab.tableContext.tableName
         inputs.isExecuting = coordinator.tabExecution.isExecuting(tab.id)
+        inputs.showsQueryOutput = tab.display.showsQueryOutput
         inputs.hasExecuted = tab.execution.lastExecutedAt != nil
         inputs.isExplainResult = tab.display.activeExplainResult != nil
         inputs.hasActiveResultSet = activeResultSet != nil
@@ -943,7 +993,7 @@ struct MainEditorContentView: View {
             ),
             selectionSummary: coordinator.selectionSummary,
             isRefreshingSchema: catalogSnapshot.isRefreshing,
-            resultSetMenu: resultSetMenuModel(for: tab, placedIn: .statusBar),
+            resultSetMenu: showsResultOutputBar(tab) ? emptyResultSetMenu : resultSetMenuModel(for: tab, placedIn: .statusBar),
             resultSetActions: resultSetActions(for: tab)
         )
         .historyTipAnchor(isEnabled: tab.tabType == .query && showsHistoryTip)
@@ -960,6 +1010,33 @@ struct MainEditorContentView: View {
         )
     }
 
+    private var emptyResultSetMenu: ResultSetMenuModel {
+        ResultSetMenuModel(entries: [], activeOrdinal: 0, total: 0)
+    }
+
+    private func showsResultOutputBar(_ tab: QueryTab) -> Bool {
+        tab.tabType == .query || (tab.tabType == .table && tab.display.resultsViewMode != .structure)
+    }
+
+    @ViewBuilder
+    private func resultOutputBar(tab: QueryTab) -> some View {
+        if showsResultOutputBar(tab) {
+            ResultSetTabBar(
+                model: resultSetMenuModel(for: tab, placedIn: nil),
+                actions: resultSetActions(for: tab),
+                outputSelection: Binding(
+                    get: { tab.display.showsQueryOutput },
+                    set: { selected in
+                        guard tabManager.selectedTabId == tab.id else { return }
+                        coordinator.commitActiveGridEdit()
+                        tabManager.mutate(tabId: tab.id) { $0.display.showsQueryOutput = selected }
+                    }
+                ),
+                showsResultMenu: tab.tabType == .query
+            )
+        }
+    }
+
     // Only the three deciding fields, not a full `resultPresentation`, which would pull the whole row buffer for a row-free answer.
     private func resultSetChooser(for tab: QueryTab) -> ResultSetChooserPlacement {
         var selectorInputs = QueryResultInputs()
@@ -969,15 +1046,15 @@ struct MainEditorContentView: View {
         return QueryResultPresentation(inputs: selectorInputs).resultSetChooser
     }
 
-    private func resultSetMenuModel(for tab: QueryTab, placedIn placement: ResultSetChooserPlacement) -> ResultSetMenuModel {
-        guard resultSetChooser(for: tab) == placement else {
-            return ResultSetMenuModel(entries: [], activeOrdinal: 0, total: 0)
+    private func resultSetMenuModel(for tab: QueryTab, placedIn placement: ResultSetChooserPlacement?) -> ResultSetMenuModel {
+        if let placement, resultSetChooser(for: tab) != placement {
+            return emptyResultSetMenu
         }
         let activeId = tab.display.activeResultSet?.id
         let entries = tab.display.resultSets.enumerated().map { index, resultSet in
             ResultSetMenuEntry(
                 id: resultSet.id,
-                label: resultSet.label,
+                label: placement == nil ? qualifiedResultLabel(resultSet) : resultSet.label,
                 isPinned: resultSet.isPinned,
                 isActive: resultSet.id == activeId,
                 ordinal: index + 1,
@@ -989,6 +1066,11 @@ struct MainEditorContentView: View {
             activeOrdinal: entries.first(where: \.isActive)?.ordinal ?? entries.count,
             total: entries.count
         )
+    }
+
+    private func qualifiedResultLabel(_ result: ResultSet) -> String {
+        guard let origin = result.origin, let table = origin.tableName else { return result.label }
+        return [origin.databaseName, origin.schemaName ?? "", table].filter { !$0.isEmpty }.joined(separator: ".")
     }
 
     private var emptyStateView: some View {
@@ -1138,11 +1220,8 @@ extension MainEditorContentView {
         }
 
         var resultSetBar: AnyView?
-        if presentation.resultSetChooser == .tabRow {
-            resultSetBar = AnyView(ResultSetTabBar(
-                model: resultSetMenuModel(for: tab, placedIn: .tabRow),
-                actions: resultSetActions(for: tab)
-            ))
+        if showsResultOutputBar(tab) {
+            resultSetBar = AnyView(resultOutputBar(tab: tab))
         }
 
         var errorBanner: AnyView?
@@ -1197,6 +1276,7 @@ extension MainEditorContentView {
             contentToken: token,
             featureTip: featureTip,
             resultSetBar: resultSetBar,
+            resultToolbar: resultToolbar(tab: tab, content: presentation.content),
             errorBanner: errorBanner,
             outdatedNotice: outdatedNotice,
             filterChrome: filterChrome,

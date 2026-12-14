@@ -181,6 +181,9 @@ private final class DataGridEditingTextFieldCell: NSTextFieldCell {
 // The window's undo manager would keep typing actions into text AppKit empties at the end, and Undo would raise.
 private final class DataGridFieldEditor: NSTextView {
     private let sessionUndoManager = UndoManager()
+    private var gridDelegate: DataGridFieldEditorDelegate? {
+        (delegate as? NSTextField)?.delegate as? DataGridFieldEditorDelegate
+    }
 
     override var undoManager: UndoManager? {
         sessionUndoManager
@@ -190,13 +193,17 @@ private final class DataGridFieldEditor: NSTextView {
         sessionUndoManager.removeAllActions()
     }
 
+    override func didChangeText() {
+        super.didChangeText()
+        gridDelegate?.updateUUIDSuggestion(in: self)
+    }
+
     // Paste, drop and Services read here; single-line mode would drop the text's line breaks.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         let range = rangeForUserTextChange
         if range.location != NSNotFound,
            let text = pboard.string(forType: .string), text.contains(where: \.isNewline),
-           let fieldDelegate = (delegate as? NSTextField)?.delegate as? DataGridFieldEditorDelegate,
-           fieldDelegate.fieldEditorInsertsLines(text, replacing: range) {
+           gridDelegate?.fieldEditorInsertsLines(text, replacing: range) == true {
             return true
         }
         return super.readSelection(from: pboard, type: type)

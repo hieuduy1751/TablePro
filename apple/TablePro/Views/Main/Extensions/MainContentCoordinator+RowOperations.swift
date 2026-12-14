@@ -87,8 +87,8 @@ extension MainContentCoordinator {
         rowEditingCoordinator.copyRowsToClipboard(rowIDs, includeHeaders: includeHeaders)
     }
 
-    func copyRowsAsJson(_ rowIDs: [RowID]) {
-        rowEditingCoordinator.copyRowsAsJson(rowIDs)
+    func copyRowsAsJson(_ rowIDs: [RowID], completion: (@MainActor (Int) -> Void)? = nil) {
+        rowEditingCoordinator.copyRowsAsJson(rowIDs, completion: completion)
     }
 
     func pasteRows() {

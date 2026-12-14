@@ -65,6 +65,7 @@ enum QueryStatementScanner {
         switch model {
         case .sql:
             return SQLStatementScanner.navigableStatements(in: text, grammar: grammar)
+                .flatMap { SQLEditorStatements.split($0, grammar: grammar) }
         case .javascript:
             return JavaScriptStatementScanner.executableStatements(in: text)
                 .map(located)
@@ -106,9 +107,10 @@ enum QueryStatementScanner {
     ) -> SQLStatementScanner.LocatedStatement {
         switch model {
         case .sql:
-            return SQLStatementScanner.locatedStatementAtCursor(
+            let statement = SQLStatementScanner.locatedStatementAtCursor(
                 in: text, cursorPosition: cursorPosition, grammar: grammar
             )
+            return SQLEditorStatements.current(statement, at: cursorPosition, grammar: grammar)
         case .javascript:
             guard let statement = JavaScriptStatementScanner.statementAtCursor(
                 in: text, cursorPosition: cursorPosition
@@ -130,14 +132,8 @@ enum QueryStatementScanner {
         model: QueryStatementModel,
         grammar: SQLLexicalGrammar
     ) -> Int? {
-        switch model {
-        case .sql:
-            return SQLStatementScanner.statementStart(after: offset, in: text, grammar: grammar)
-        case .javascript, .redis:
-            return navigableStatements(in: text, model: model, grammar: grammar)
-                .first { $0.contentRange.location > offset }?
-                .contentRange.location
-        }
+        navigableStatements(in: text, model: model, grammar: grammar)
+            .first { $0.contentRange.location > offset }?.contentRange.location
     }
 
     static func statementStart(
@@ -146,14 +142,8 @@ enum QueryStatementScanner {
         model: QueryStatementModel,
         grammar: SQLLexicalGrammar
     ) -> Int? {
-        switch model {
-        case .sql:
-            return SQLStatementScanner.statementStart(before: offset, in: text, grammar: grammar)
-        case .javascript, .redis:
-            return navigableStatements(in: text, model: model, grammar: grammar)
-                .last { $0.contentRange.location < offset }?
-                .contentRange.location
-        }
+        navigableStatements(in: text, model: model, grammar: grammar)
+            .last { $0.contentRange.location < offset }?.contentRange.location
     }
 
     static func statementSelectionEnd(
@@ -162,14 +152,10 @@ enum QueryStatementScanner {
         model: QueryStatementModel,
         grammar: SQLLexicalGrammar
     ) -> Int? {
-        switch model {
-        case .sql:
-            return SQLStatementScanner.statementSelectionEnd(after: offset, in: text, grammar: grammar)
-        case .javascript, .redis:
-            if let next = statementStart(after: offset, in: text, model: model, grammar: grammar) { return next }
-            let end = navigableStatements(in: text, model: model, grammar: grammar).last?.contentRange.upperBound
-            return end.flatMap { $0 > offset ? $0 : nil }
-        }
+        let statements = navigableStatements(in: text, model: model, grammar: grammar)
+        if let next = statements.first(where: { $0.contentRange.location > offset }) { return next.contentRange.location }
+        let end = statements.last?.contentRange.upperBound
+        return end.flatMap { $0 > offset ? $0 : nil }
     }
 
     /// The span from the first statement to the last, which is what a driver receives for a whole text.

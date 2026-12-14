@@ -27,6 +27,20 @@ struct GridSelectionReducerTests {
 
     // MARK: - Press and drag
 
+    @Test("Single-cell clicks replace a range, including after dragging back to the origin")
+    func singleCellClickAndDragBack() {
+        var context = grid
+        context.selectsSingleCellOnClick = true
+        let start = cell(2, 3)
+        let (selection, drag) = GridSelectionReducer.press(range(cell(1, 1), cell(4, 4)), at: start, modifiers: [], in: context)
+        #expect(selection == single(2, 3))
+        #expect(GridSelectionReducer.drag(drag, to: cell(4, 1), in: context) == range(start, cell(4, 1)))
+        #expect(GridSelectionReducer.drag(drag, to: start, in: context) == selection)
+        let (row, _) = GridSelectionReducer.rowHeaderPress(selection, row: 2, modifiers: [], in: context)
+        #expect(row.picksRows)
+        #expect(row.rectangles == [wholeRows(2...2)])
+    }
+
     @Test("A plain press selects the cell's row with the cursor on the cell and starts a replacing drag")
     func plainPressSelectsCell() {
         let (selection, drag) = GridSelectionReducer.press(.empty, at: cell(2, 3), modifiers: [], in: grid)

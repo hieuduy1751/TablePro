@@ -385,7 +385,8 @@ extension QueryExecutionCoordinator {
         if trigger.recordsHistory {
             recordSuccessfulRun(
                 query: historySQL ?? sql, tabId: tabId,
-                executionTime: executionTime, rowCount: newTableRows.count, timing: timing
+                executionTime: executionTime, rowCount: newTableRows.count, timing: timing,
+                rowsAffected: columns.isEmpty ? rowsAffected : nil, serverOutput: serverOutput
             )
         }
     }
@@ -395,10 +396,13 @@ extension QueryExecutionCoordinator {
         tabId: UUID,
         executionTime: TimeInterval,
         rowCount: Int,
-        timing: PluginQueryTiming?
+        timing: PluginQueryTiming?,
+        rowsAffected: Int?,
+        serverOutput: PluginServerOutput
     ) {
         recordRunHistory(
-            RunHistoryEntry(query: query, executionTime: executionTime, rowCount: rowCount, timing: timing),
+            RunHistoryEntry(query: query, executionTime: executionTime, rowCount: rowCount, timing: timing,
+                            rowsAffected: rowsAffected, serverOutput: serverOutput),
             tabId: tabId
         )
     }
@@ -407,23 +411,31 @@ extension QueryExecutionCoordinator {
     @discardableResult
     func recordRunHistory(_ entry: RunHistoryEntry, tabId: UUID) -> Task<Bool, Never> {
         let conn = parent.connection
-        return recordHistory(
-            QueryHistoryRecordRequest(
-                id: entry.id,
-                query: entry.terminates && !entry.query.hasSuffix(";") ? entry.query + ";" : entry.query,
-                connectionId: conn.id,
-                databaseName: historyDatabaseName(tabId: tabId),
-                databaseType: conn.type,
-                schemaName: historySchemaName(tabId: tabId),
-                source: entry.source ?? historySource(tabId: tabId),
-                executionTime: entry.executionTime,
-                rowCount: entry.rowCount,
-                wasSuccessful: entry.failure == nil,
-                errorMessage: entry.failure,
-                planCapture: entry.planCapture,
-                timing: entry.timing
-            )
+        let request = QueryHistoryRecordRequest(
+            id: entry.id,
+            query: entry.terminates && !entry.query.hasSuffix(";") ? entry.query + ";" : entry.query,
+            connectionId: conn.id,
+            databaseName: historyDatabaseName(tabId: tabId),
+            databaseType: conn.type,
+            schemaName: historySchemaName(tabId: tabId),
+            source: entry.source ?? historySource(tabId: tabId),
+            executionTime: entry.executionTime,
+            rowCount: entry.rowCount,
+            wasSuccessful: entry.failure == nil,
+            errorMessage: entry.failure,
+            planCapture: entry.planCapture,
+            timing: entry.timing
         )
+        let session = parent.services.databaseManager.session(for: conn.id)
+        let connectedAt = session?.connectedAt
+        let finishedAt = Date()
+        parent.tabManager.mutate(tabId: tabId) { tab in
+            tab.execution.outputLog.append(
+                request, finishedAt: finishedAt, connectedAt: connectedAt,
+                rowsAffected: entry.rowsAffected, serverOutput: entry.serverOutput
+            )
+        }
+        return recordHistory(request)
     }
 
     func launchPhase2Work(
@@ -953,7 +965,8 @@ extension QueryExecutionCoordinator {
                 source: historySource,
                 executionTime: 0,
                 rowCount: -1,
-                failure: error.localizedDescription
+                failure: error.localizedDescription,
+                serverOutput: serverOutput
             ),
             tabId: tabId
         )

@@ -8,7 +8,11 @@ import TableProPluginKit
 
 extension DataGridViewController {
     var selectionContext: GridSelectionContext {
-        GridSelectionContext(rowCount: model.rowCount, columnCount: model.columns.count)
+        GridSelectionContext(
+            rowCount: model.rowCount,
+            columnCount: model.columns.count,
+            selectsSingleCellOnClick: AppStorageEnvironment.shared.defaults.bool(forKey: PreferenceKeys.selectSingleCellOnClick.name)
+        )
     }
 
     // Every rectangle spans all columns: AppKit's own row movement and type-select then drive it.

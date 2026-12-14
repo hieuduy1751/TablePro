@@ -506,6 +506,26 @@ struct DataGridSetValueTests {
         #expect(grid.owner.tableRows.value(at: 0, column: 0) == .text(staged))
     }
 
+    @Test("An existing canonical UUID lets a blank cell in the same text column generate one")
+    func generateUUIDForTextBackedID() throws {
+        let original = "24e3ded7-7861-4e7a-b0fa-34a161a077b5"
+        let grid = menuGrid(
+            columns: ["id", "note"],
+            columnTypes: [.text(rawType: "varchar"), .text(rawType: "text")],
+            rows: [[.text(original), .text("ordinary text")], [.null, .null]],
+            columnNullable: ["id": false]
+        )
+        let menu = grid.rowMenu(row: 1, displayColumn: 0)
+        let submenu = try #require(CommandRows.item(String(localized: "Set Value"), in: menu)?.submenu)
+        grid.perform(try #require(CommandRows.item("Generate UUID", in: submenu)))
+
+        let staged = try #require(grid.owner.staged(1, 0)?.value.asText)
+        #expect(UUID(uuidString: staged) != nil)
+        #expect(staged != original)
+        #expect(grid.owner.tableRows.value(at: 0, column: 0) == .text(original))
+        #expect(!setValueTitles(grid, column: 1).contains("Generate UUID"))
+    }
+
     @Test("A NOT NULL number with no default still offers Set Cells to Value, alone")
     func typedValueIsTheOnlyItemOnANotNullNumber() {
         let grid = menuGrid(

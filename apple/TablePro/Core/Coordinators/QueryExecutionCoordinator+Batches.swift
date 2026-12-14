@@ -491,14 +491,17 @@ extension QueryExecutionCoordinator {
         for (index, entry) in prepared.enumerated() {
             let failed = index == failedIndex
             guard failed || index < outputs.count else { continue }
-            let summary = index < outputs.count ? outputs[index].summary : BatchSummary(rowCount: 0, executionTime: 0)
+            let output = outputs.indices.contains(index) ? outputs[index] : nil
+            let summary = output?.summary ?? BatchSummary(rowCount: 0, executionTime: 0)
             run.recordHistory(RunHistoryEntry(
                 query: entry.batch.sql,
                 terminates: true,
                 source: .editor,
                 executionTime: summary.executionTime,
                 rowCount: failed ? -1 : summary.rowCount,
-                failure: failed ? (failureDescription ?? "") : nil
+                failure: failed ? (failureDescription ?? "") : nil,
+                rowsAffected: output?.resultSets.isEmpty == true ? output?.rowsAffected : nil,
+                serverOutput: output?.serverOutput ?? .none
             ))
         }
     }

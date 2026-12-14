@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import SwiftUI
 
 // Probe P1: set the session, reload the one cell so viewFor mounts the field, editColumn; reload it again to unmount.
 extension DataGridViewController {
@@ -104,6 +105,7 @@ extension DataGridViewController {
         guard let session = state.session, session.editor == .field else { return }
         state.session = nil
         state.isEndingField = true
+        state.fieldDelegate.dismissUUIDSuggestion()
         state.editingCellView.field.abortEditing()
         state.isEndingField = false
         redrawRows(IndexSet(integer: session.cell.row))
@@ -134,6 +136,27 @@ extension DataGridViewController {
     }
 
     // MARK: - Field editor callbacks
+
+    func uuidSuggestionCell(for version: UUIDVersion) -> DataGridCommandCell? {
+        guard let session = editingState.session, session.editor == .field,
+              let cell = editCell(for: DataGridHeldRow(target: session.target, values: session.originalRow)),
+              textEditableValue(of: cell) != nil else { return nil }
+        let target = DataGridCommandCell(rowID: cell.row.id, row: cell.coord.row, column: cell.column)
+        return gridCommands.isSetValueOffered(.uuid(version), for: [target]) ? target : nil
+    }
+
+    func acceptUUIDSuggestion(_ version: UUIDVersion) {
+        guard let session = editingState.session else { return }
+        let epoch = adoptionEpoch
+        // Let the suggestion close before removing its anchor from the grid.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isCurrentAdoption(epoch), self.editingState.session?.target == session.target,
+                  self.currentFieldText().lowercased() == "gen",
+                  let cell = self.uuidSuggestionCell(for: version) else { return }
+            self.finishFieldEditing(commit: false)
+            self.gridCommands.applySetValue(.uuid(version), to: [cell])
+        }
+    }
 
     func fieldEditor(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard editingState.session?.editor == .field else { return false }
@@ -421,13 +444,71 @@ extension DataGridViewController {
 @MainActor
 final class DataGridFieldEditorDelegate: NSObject, NSTextFieldDelegate {
     weak var controller: DataGridViewController?
+    private var uuidSuggestion: NSPopover?
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        controller?.fieldEditor(textView, doCommandBy: commandSelector) ?? false
+        if uuidSuggestion?.isShown == true {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                dismissUUIDSuggestion()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:))
+                || commandSelector == #selector(NSResponder.insertTab(_:)),
+               canOfferUUID(in: textView) {
+                chooseUUID()
+                return true
+            }
+        }
+        return controller?.fieldEditor(textView, doCommandBy: commandSelector) ?? false
     }
 
     func fieldEditorInsertsLines(_ text: String, replacing range: NSRange) -> Bool {
         controller?.fieldEditorInsertsLines(text, replacing: range) ?? false
+    }
+
+    func updateUUIDSuggestion(in editor: NSTextView) {
+        guard editor.string.lowercased() == "gen", !editor.hasMarkedText() else {
+            dismissUUIDSuggestion()
+            return
+        }
+        // The selection and field editor settle at the end of the text input callback.
+        DispatchQueue.main.async { [weak self, weak editor] in
+            guard let self, let editor, let field = editor.delegate as? DataGridEditingTextField,
+                  field.currentEditor() === editor, self.uuidSuggestion?.isShown != true,
+                  self.canOfferUUID(in: editor), self.controller?.uuidSuggestionCell(for: .v4) != nil else { return }
+            self.uuidSuggestion = PopoverPresenter.show(relativeTo: field.bounds, of: field) { [weak self] _ in
+                Button {
+                    self?.chooseUUID()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "gen_random_uuid()").font(.body.monospaced())
+                        Text("Generate UUID").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("data-grid-generate-uuid")
+                .padding(8)
+            }
+            NSAccessibility.post(
+                element: field,
+                notification: .announcementRequested,
+                userInfo: [.announcement: String(localized: "Generate UUID"), .priority: NSAccessibilityPriorityLevel.medium.rawValue]
+            )
+        }
+    }
+
+    private func canOfferUUID(in editor: NSTextView) -> Bool {
+        editor.string.lowercased() == "gen" && !editor.hasMarkedText()
+            && editor.selectedRange() == NSRange(location: 3, length: 0)
+    }
+
+    func dismissUUIDSuggestion() {
+        uuidSuggestion?.close()
+        uuidSuggestion = nil
+    }
+
+    private func chooseUUID() {
+        dismissUUIDSuggestion()
+        controller?.acceptUUIDSuggestion(.v4)
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {

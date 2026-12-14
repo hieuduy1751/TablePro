@@ -20,6 +20,29 @@ struct CompletionEngineTests {
         engine = CompletionEngine(schemaProvider: schemaProvider, databaseType: .mysql)
     }
 
+    @Test("INSERT groups keep table order, skip assigned columns and omit already listed names")
+    func insertColumnGroups() async throws {
+        let columns = [
+            ColumnInfo(name: "id", dataType: "INT", isNullable: false, isPrimaryKey: true, identityKind: .always),
+            ColumnInfo(name: "name", dataType: "TEXT", isNullable: false, isPrimaryKey: false),
+            ColumnInfo(name: "notes", dataType: "TEXT", isNullable: true, isPrimaryKey: false),
+            ColumnInfo(name: "price", dataType: "INT", isNullable: false, isPrimaryKey: false),
+            ColumnInfo(name: "active", dataType: "BOOL", isNullable: false, isPrimaryKey: false, defaultValue: "true"),
+            ColumnInfo(name: "total", dataType: "INT", isNullable: false, isPrimaryKey: false, isGenerated: true)
+        ]
+        let catalog = SQLSchemaProvider(metadataSource: .init(fetchColumns: { _, _ in columns }, fetchAllColumns: { [:] }))
+        let engine = CompletionEngine(schemaProvider: catalog, databaseType: .mysql)
+        let start = "INSERT INTO plans ("
+        let result = await engine.getCompletions(text: start + ")", cursorPosition: start.utf16.count, suppressesEmptyPrefix: true)
+        let items = try #require(result?.items)
+        #expect(items.prefix(3).map(\.insertText) == ["name, price", "name, notes, price, active", "notes, active"])
+        let middle = start + "name, "
+        let partial = await engine.getCompletions(text: middle + ", active)", cursorPosition: middle.utf16.count)
+        #expect(partial?.items.prefix(3).map(\.insertText) == ["price", "notes, price", "notes"])
+        let typed = await engine.getCompletions(text: start + "pr", cursorPosition: start.utf16.count + 2)
+        #expect(typed?.items.first?.insertText == "price")
+    }
+
     @Test("Empty text returns nil")
     func testEmptyText() async {
         let result = await engine.getCompletions(text: "", cursorPosition: 0)

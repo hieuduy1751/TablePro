@@ -130,6 +130,8 @@ public struct SQLContext: Sendable {
     public private(set) var quotedName: SQLQuotedName?
     public let outputAliases: [String]     // SELECT-list aliases an ORDER BY at the cursor may name, as written
     public let targetTable: TableReference? // The table the INSERT, UPDATE or MERGE at the cursor writes
+    // Non-nil only at an empty slot. Names on both sides already belong to this INSERT.
+    public fileprivate(set) var insertColumnSlot: [SQLCompletionIdentifier.Part]?
     public let joinScope: SQLJoinScope?    // Right after the ON of a join
 
     public init(
@@ -399,7 +401,7 @@ public final class SQLContextAnalyzer: Sendable {
             }
             : nil
 
-        return SQLContext(
+        var context = SQLContext(
             clauseType: isCastTarget ? .castTarget : resolution.clause,
             prefix: prefix,
             prefixRange: (statementOffset + prefixStart)..<safePosition,
@@ -419,6 +421,25 @@ public final class SQLContextAnalyzer: Sendable {
             targetTable: targetTable,
             joinScope: joinScope
         )
+        if context.clauseType == .insertColumns, prefix.isEmpty, quotedName == nil, dotPrefix == nil {
+            context.insertColumnSlot = Self.insertColumnSlot(in: tokens, at: cursor)
+        }
+        return context
+    }
+
+    private static func insertColumnSlot(in stream: SQLTokenStream, at cursor: Int) -> [SQLCompletionIdentifier.Part]? {
+        guard let open = stream.enclosingParens(before: cursor).last else { return nil }
+        let end = stream.closeIndex(of: open)
+        let list = (open + 1)..<end
+        let next = list.first { stream.tokens[$0].range.location >= cursor } ?? end
+        guard next == open + 1 || stream.kind(next - 1) == .comma,
+              next == end || stream.kind(next) == .comma else { return nil }
+        var names: [SQLCompletionIdentifier.Part] = []
+        for index in list where stream.kind(index) != .comma {
+            guard stream.isName(index) else { return nil }
+            names.append(.statement(stream.name(index), quoted: stream.kind(index) == .quoted))
+        }
+        return names
     }
 
     // MARK: - Lexing

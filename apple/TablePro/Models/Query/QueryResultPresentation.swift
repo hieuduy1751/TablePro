@@ -13,6 +13,7 @@ enum QueryResultContent: Equatable {
     case executing
     case structure(tableName: String)
     case queryPlan
+    case queryOutput
     case chart
     case map
     case json
@@ -54,6 +55,7 @@ struct QueryResultInputs: Equatable {
     var viewMode: ResultsViewMode = .data
     var tableName: String?
     var isExecuting = false
+    var showsQueryOutput = false
     var hasExecuted = false
     var isExplainResult = false
     var hasActiveResultSet = false
@@ -81,7 +83,7 @@ struct QueryResultPresentation: Equatable {
     let content: QueryResultContent
     let resultSetChooser: ResultSetChooserPlacement
     let showsFilterChrome: Bool
-    // Always: a plan without the bar can't be switched away from or pinned. Its row readout hides via `StatusBarSnapshot.isQueryPlan`.
+    // A plan still needs the result chooser, and an executing tab keeps its Stop control.
     let showsStatusBar: Bool
     let showsErrorBanner: Bool
 
@@ -90,9 +92,9 @@ struct QueryResultPresentation: Equatable {
     init(inputs: QueryResultInputs) {
         content = Self.resolveContent(inputs)
         resultSetChooser = Self.resolveResultSetChooser(inputs)
-        showsFilterChrome = Self.resolvesFilterChrome(inputs)
-        showsStatusBar = true
-        showsErrorBanner = Self.resolvedError(inputs) != nil && !content.isFailure
+        showsFilterChrome = content != .queryOutput && Self.resolvesFilterChrome(inputs)
+        showsStatusBar = content != .queryOutput || inputs.isExecuting
+        showsErrorBanner = content != .queryOutput && Self.resolvedError(inputs) != nil && !content.isFailure
     }
 
     // Same order as `QueryTab.shownError`: the tab's message is the newer failure.
@@ -105,6 +107,8 @@ struct QueryResultPresentation: Equatable {
             guard let tableName = inputs.tableName, !tableName.isEmpty else { return .idle }
             return .structure(tableName: tableName)
         }
+
+        if inputs.showsQueryOutput { return .queryOutput }
 
         if inputs.isExplainResult { return .queryPlan }
 

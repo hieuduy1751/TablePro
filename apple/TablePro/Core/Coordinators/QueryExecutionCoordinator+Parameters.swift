@@ -569,7 +569,9 @@ extension QueryExecutionCoordinator {
                 executionTime: result.executionTime,
                 rowCount: result.rows.count,
                 failure: unresolvedOutcome,
-                timing: result.resolvedTiming
+                timing: result.resolvedTiming,
+                rowsAffected: result.columns.isEmpty ? result.rowsAffected : nil,
+                serverOutput: result.serverOutput
             ))
         }
     }

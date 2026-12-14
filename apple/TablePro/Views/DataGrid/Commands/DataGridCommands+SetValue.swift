@@ -55,19 +55,34 @@ extension DataGridCommands {
         let dataIndex = column.dataIndex
         guard rows.columns.indices.contains(dataIndex) else { return nil }
         let name = rows.columns[dataIndex]
-        let format = model.displayFormat(for: column)
+        let type = rows.editingColumnType(at: dataIndex)
+        let writer = writerSupport
+        let isForeignKey = rows.columnForeignKeys[name] != nil
+        let isWritable = model.isColumnWritable(column)
+        var format = model.displayFormat(for: column)
+        var sample: String?
+        if format == .uuid {
+            sample = Self.sampleText(ofColumn: dataIndex, in: rows)
+        } else if format == nil, case .text? = type, type?.hasEmptyValue == true,
+                  isWritable, !isForeignKey, writer.acceptsUUIDText,
+                  let stored = Self.sampleText(ofColumn: dataIndex, in: rows, limit: 32),
+                  stored.utf8.count == 36, UUID(uuidString: stored) != nil {
+            // Offer generation for text-backed UUIDs without changing how the column displays.
+            format = .uuid
+            sample = stored
+        }
         return SetValueContext(
-            columnType: rows.editingColumnType(at: dataIndex),
+            columnType: type,
             isNullable: rows.columnNullable[name] ?? true,
             serverAssignsValue: rows.serverAssignsValue(forColumn: name),
-            isForeignKey: rows.columnForeignKeys[name] != nil,
-            isWritable: model.isColumnWritable(column),
+            isForeignKey: isForeignKey,
+            isWritable: isWritable,
             displayFormat: format,
-            sampleText: format == .uuid ? Self.sampleText(ofColumn: dataIndex, in: rows) : nil,
+            sampleText: sample,
             declaredType: rows.declaredType(at: dataIndex),
             databaseType: configuration.traits.databaseType ?? Self.unknownDatabaseType,
             rowIsInserted: rowIsInserted,
-            writer: writerSupport
+            writer: writer
         )
     }
 
@@ -75,9 +90,9 @@ extension DataGridCommands {
     private static let unknownDatabaseType = DatabaseType(rawValue: "")
 
     // A MySQL CHAR(32) result has no length, so its values are the one sign it takes the compact UUID form.
-    private static func sampleText(ofColumn dataIndex: Int, in rows: TableRows) -> String? {
+    private static func sampleText(ofColumn dataIndex: Int, in rows: TableRows, limit: Int = .max) -> String? {
         guard dataIndex >= 0, dataIndex < rows.columns.count else { return nil }
-        for index in 0..<rows.count {
+        for index in 0..<min(limit, rows.count) {
             let value = rows.value(at: index, column: dataIndex)
             guard let text = value.asText, !text.isEmpty, value != .columnDefault else { continue }
             return text

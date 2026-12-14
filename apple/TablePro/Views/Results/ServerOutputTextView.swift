@@ -9,6 +9,7 @@ import SwiftUI
 /// A read-only text view that holds thousands of lines of server output without laying them out as SwiftUI text.
 struct ServerOutputTextView: NSViewRepresentable {
     let text: String
+    var accessibilityName = String(localized: "Server output")
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSTextView.scrollableTextView()
@@ -24,7 +25,7 @@ struct ServerOutputTextView: NSViewRepresentable {
             textView: textView,
             natives: ThemeTextViewStyle.Natives(of: textView)
         )
-        textView.setAccessibilityLabel(String(localized: "Server output"))
+        textView.setAccessibilityLabel(accessibilityName)
         textView.setAccessibilityIdentifier("server-output-text")
         textView.string = text
         return scrollView

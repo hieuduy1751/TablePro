@@ -181,6 +181,8 @@ final class MainContentCommandActions: ObservableObject {
 
     // A structure grid with no session or draft behind it takes no commands; claiming it would shadow sidebar delete.
     var selectionOwner: GridSelectionOwner {
+        if coordinator?.tabManager.selectedTab?.display.showsQueryOutput == true,
+           coordinator?.tabManager.selectedTab?.display.resultsViewMode != .structure { return .none }
         let owner = GridSelectionOwner.resolve(
             tabType: coordinator?.tabManager.selectedTab?.tabType,
             resultsViewMode: coordinator?.tabManager.selectedTab?.display.resultsViewMode
@@ -249,9 +251,12 @@ final class MainContentCommandActions: ObservableObject {
         coordinator?.copyRowsToClipboard(selectedDataRowIDs, includeHeaders: true)
     }
 
-    func copySelectedRowsAsJson() {
-        guard dataGridOwnsSelection else { return }
-        coordinator?.copyRowsAsJson(selectedDataRowIDs)
+    func copySelectedRowsAsJson(completion: (@MainActor (Int) -> Void)? = nil) {
+        guard dataGridOwnsSelection, let coordinator else {
+            completion?(0)
+            return
+        }
+        coordinator.copyRowsAsJson(selectedDataRowIDs, completion: completion)
     }
 
     func pasteRows() {
@@ -421,11 +426,12 @@ final class MainContentCommandActions: ObservableObject {
     // Chart mode has no result grid, and Structure's grid has its own commands.
     var canUseTableResultCommands: Bool {
         guard coordinator?.toolbarState.isTableTab == true,
-              let viewMode = coordinator?.tabManager.selectedTab?.display.resultsViewMode
+              let display = coordinator?.tabManager.selectedTab?.display,
+              !display.showsQueryOutput
         else {
             return false
         }
-        return viewMode.showsRowFilters
+        return display.resultsViewMode.showsRowFilters
     }
 
     // A query result's grid finds as a table's does; only a mounted grid has a bar to show.

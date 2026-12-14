@@ -369,7 +369,7 @@ final class StatementRunController {
     ) async -> (SQLStatementScanner.LocatedStatement, SQLStatementCursorIndex) {
         var index = index
         let statement = index.statementAtCursor(cursor, in: text)
-        return (statement, index)
+        return (SQLEditorStatements.current(statement, at: cursor, grammar: index.grammar), index)
     }
 
     /// Moves the band to the statement the caret is in. Call after the selection changes.
@@ -471,8 +471,9 @@ final class StatementRunController {
         if caretIndex == nil {
             caretIndex = SQLStatementCursorIndex(grammar: grammar)
         }
-        return caretIndex?.statementAtCursor(cursor, in: text)
+        let statement = caretIndex?.statementAtCursor(cursor, in: text)
             ?? SQLStatementScanner.locatedStatementAtCursor(in: text, cursorPosition: cursor, grammar: grammar)
+        return SQLEditorStatements.current(statement, at: cursor, grammar: grammar)
     }
 
     private func textDidChange(at location: Int) {

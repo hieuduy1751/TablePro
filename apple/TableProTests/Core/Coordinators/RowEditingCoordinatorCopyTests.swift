@@ -165,6 +165,16 @@ extension GlobalStateSuites {
             #expect(clipboard.text?.contains("Alice") != true)
         }
 
+        @Test("An empty resolved selection never copies the whole result")
+        func copyAsJsonWithOnlyUnknownRows() throws {
+            let clipboard = try #require(RecordingClipboard.current)
+            let coordinator = makeCoordinator()
+
+            coordinator.copyRowsAsJson([.existing(99)])
+
+            #expect(clipboard.writes.isEmpty)
+        }
+
         @Test("Copy as JSON preserves wide integer values")
         func copyAsJsonPreservesWideInteger() throws {
             let clipboard = try #require(RecordingClipboard.current)

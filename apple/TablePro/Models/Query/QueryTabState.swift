@@ -576,6 +576,7 @@ struct TabExecutionState: Equatable {
     var errorQuery: String?
     var rowsAffected: Int = 0
     var lastExecutedAt: Date?
+    var outputLog = QueryOutputLog()
     var readOnlyRefusal: ReadOnlyRefusal?
     // The error a lost connection caused, so a reconnect clears it while it is still the one shown.
     var lostConnectionError: String?
@@ -591,6 +592,7 @@ struct TabExecutionState: Equatable {
             && lhs.rowsAffected == rhs.rowsAffected
             && lhs.unseenOutcome == rhs.unseenOutcome
             && lhs.readOnlyRefusal == rhs.readOnlyRefusal
+            && lhs.outputLog == rhs.outputLog
     }
 }
 
@@ -770,6 +772,7 @@ struct TabQueryContent: Equatable {
 
 struct TabDisplayState: Equatable {
     var resultsViewMode: ResultsViewMode = .data
+    var showsQueryOutput = false
     // Set once per result in installTableRows: detection samples values, and the status bar and View menu ask constantly.
     var spatialColumns: [SpatialColumn] = []
     var erDiagramSchemaKey: String?
@@ -852,6 +855,7 @@ struct TabDisplayState: Equatable {
 
     static func == (lhs: TabDisplayState, rhs: TabDisplayState) -> Bool {
         lhs.resultsViewMode == rhs.resultsViewMode
+            && lhs.showsQueryOutput == rhs.showsQueryOutput
             && lhs.spatialColumns == rhs.spatialColumns
             && lhs.isResultsCollapsed == rhs.isResultsCollapsed
             && lhs.resultSets.map(\.id) == rhs.resultSets.map(\.id)

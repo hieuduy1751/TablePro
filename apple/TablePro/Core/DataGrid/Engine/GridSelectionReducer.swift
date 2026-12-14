@@ -3,6 +3,7 @@ import Foundation
 struct GridSelectionContext: Equatable {
     let rowCount: Int
     let columnCount: Int
+    var selectsSingleCellOnClick = false
 
     var isEmpty: Bool { rowCount <= 0 || columnCount <= 0 }
 
@@ -52,7 +53,11 @@ enum GridSelectionReducer {
         GridSelection(rectangles: [GridRect(cell: cell)], activeCell: cell, anchor: cell)
     }
 
-    // A cell click selects its row natively and puts the cursor on the cell; a range forms only by drag or Shift.
+    private static func pointerSelection(_ cell: GridCoord, in c: GridSelectionContext) -> GridSelection {
+        c.selectsSingleCellOnClick ? single(cell) : cursor(cell, in: c)
+    }
+
+    // Row selection with a focused cell, also used by keyboard navigation.
     static func cursor(_ cell: GridCoord, in c: GridSelectionContext) -> GridSelection {
         guard !c.isEmpty else { return .empty }
         let target = c.clamp(cell)
@@ -85,10 +90,10 @@ enum GridSelectionReducer {
         case .extend:
             let anchor = current.anchor ?? current.activeCell ?? target
             let drag = GridSelectionDrag(origin: anchor, base: .empty, mode: .replace)
-            guard anchor != target else { return (cursor(target, in: c), drag) }
+            guard anchor != target else { return (pointerSelection(target, in: c), drag) }
             return (c.fit(range(from: anchor, to: target)), drag)
         case .replace:
-            return (cursor(target, in: c), GridSelectionDrag(origin: target, base: .empty, mode: .replace))
+            return (pointerSelection(target, in: c), GridSelectionDrag(origin: target, base: .empty, mode: .replace))
         }
     }
 
@@ -100,7 +105,7 @@ enum GridSelectionReducer {
         let base = c.fit(d.base)
         switch d.mode {
         case .replace:
-            guard target != origin else { return cursor(origin, in: c) }
+            guard target != origin else { return pointerSelection(origin, in: c) }
             return c.fit(range(from: origin, to: target))
         case .additive:
             guard target != origin else { return c.fit(toggling(origin, in: base)) }

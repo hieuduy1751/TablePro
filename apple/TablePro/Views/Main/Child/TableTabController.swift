@@ -23,6 +23,7 @@ struct TableTabInput {
     var contentToken: TableTabContentToken
     var featureTip: AnyView?
     var resultSetBar: AnyView?
+    var resultToolbar: AnyView?
     var errorBanner: AnyView?
     var outdatedNotice: AnyView?
     var filterChrome: AnyView?
@@ -40,6 +41,7 @@ final class TableTabController: NSViewController {
     private let stack = NSStackView()
     private let featureTipHost = TableTabController.makeBarHost()
     private let resultSetBarHost = TableTabController.makeBarHost()
+    private let resultToolbarHost = TableTabController.makeBarHost()
     private let errorBannerHost = TableTabController.makeBarHost()
     private let outdatedNoticeHost = TableTabController.makeBarHost()
     private let filterChromeHost = TableTabController.makeBarHost()
@@ -53,7 +55,7 @@ final class TableTabController: NSViewController {
 
     private var orderedHosts: [NSView] {
         [
-            featureTipHost, resultSetBarHost, errorBannerHost, outdatedNoticeHost, filterChromeHost, contentHost,
+            featureTipHost, resultSetBarHost, resultToolbarHost, errorBannerHost, outdatedNoticeHost, filterChromeHost, contentHost,
             pendingChangesHost, statusHost
         ]
     }
@@ -99,6 +101,7 @@ final class TableTabController: NSViewController {
     func apply(_ input: TableTabInput, force: Bool = false) {
         setLeaf(featureTipHost, input.featureTip)
         setLeaf(resultSetBarHost, input.resultSetBar)
+        setLeaf(resultToolbarHost, input.resultToolbar)
         setLeaf(errorBannerHost, input.errorBanner)
         setLeaf(outdatedNoticeHost, input.outdatedNotice)
         setLeaf(filterChromeHost, input.filterChrome)

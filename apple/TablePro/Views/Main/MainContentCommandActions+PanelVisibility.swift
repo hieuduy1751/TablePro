@@ -57,6 +57,9 @@ extension MainContentCommandActions {
         guard let coordinator, let tabId = coordinator.tabManager.selectedTab?.id else { return }
         guard availableResultsViewModes.contains(mode) else { return }
         coordinator.commitActiveGridEdit()
-        coordinator.tabManager.mutate(tabId: tabId) { $0.display.resultsViewMode = mode }
+        coordinator.tabManager.mutate(tabId: tabId) {
+            $0.display.resultsViewMode = mode
+            $0.display.showsQueryOutput = false
+        }
     }
 }

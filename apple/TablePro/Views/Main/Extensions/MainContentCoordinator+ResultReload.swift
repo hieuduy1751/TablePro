@@ -7,6 +7,20 @@ import Foundation
 import TableProSQLGrammar
 
 extension MainContentCoordinator {
+    // A toolbar refresh reads the displayed result even when the caret has since moved to another statement.
+    func refreshQueryResult(tabId: UUID, resultId: UUID) {
+        guard let tab = tabManager.selectedTab, tab.id == tabId,
+              let result = tab.display.activeResultSet, result.id == resultId,
+              !wasReadElsewhere(result, in: tab), let rerun = tab.sortRerun,
+              !tabExecution.isExecuting(tabId), rerunBatches(for: rerun, of: tab) != nil else { return }
+        confirmDiscardChangesIfNeeded(forTab: tabId, action: .refresh) { [weak self] confirmed in
+            guard let self, confirmed, let current = tabManager.selectedTab, current.id == tabId,
+                  let result = current.display.activeResultSet, result.id == resultId,
+                  !wasReadElsewhere(result, in: current) else { return }
+            reloadActiveResult(onTab: tabId)
+        }
+    }
+
     // Reads the tab's rows again after a write, keeping its place; a query tab re-reads its active result, not the caret's statement.
     func reloadActiveResult(onTab tabId: UUID) {
         guard let tab = tabManager.tabs.first(where: { $0.id == tabId }) else { return }

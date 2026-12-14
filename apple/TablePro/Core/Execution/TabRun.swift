@@ -111,4 +111,6 @@ struct RunHistoryEntry {
     var failure: String?
     var planCapture: QueryPlanCapture?
     var timing: PluginQueryTiming?
+    var rowsAffected: Int?
+    var serverOutput: PluginServerOutput = .none
 }
