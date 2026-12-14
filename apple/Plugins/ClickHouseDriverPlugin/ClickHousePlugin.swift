@@ -788,14 +788,14 @@ nonisolated final class ClickHousePluginDriver: PluginDatabaseDriver, @unchecked
         }
 
         // The transfer waits on this, so a reader that falls behind holds the download instead of memory.
-        func send() async throws {
+        nonisolated(nonsending) func send() async throws {
             guard await sink.deliver(batch.rows) else { throw CancellationError() }
             batch.removeAll()
         }
 
         // Sends each batch as it fills, since one chunk can hold many batches of rows. Keeps the row that takes the
         // decoded rows past `byteLimit`, and says it came; the rest is never read.
-        func take(_ rows: [PluginRow]) async throws -> Bool {
+        nonisolated(nonsending) func take(_ rows: [PluginRow]) async throws -> Bool {
             for row in rows {
                 let isFull = batch.append(row)
                 if let byteLimit {

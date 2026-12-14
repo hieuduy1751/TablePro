@@ -168,6 +168,7 @@ struct UsersRolesTabView: View {
 
     // A principal that exists only as a staged create is unstaged without asking: nothing on the server changes.
     private func confirmDrop(_ refs: Set<PluginPrincipalRef>) {
+        let viewModel = self.viewModel
         let existing = viewModel.principalRows.filter { refs.contains($0.ref) && $0.stage != .created }
         guard !existing.isEmpty else {
             Task { await viewModel.requestDrop(refs) }
@@ -182,7 +183,6 @@ struct UsersRolesTabView: View {
         } else {
             title = String(format: String(localized: "Drop %lld Users and Roles?"), Int64(existing.count))
         }
-        let viewModel = viewModel
         Task { @MainActor in
             let confirmed = await AlertHelper.confirm(
                 title: title,

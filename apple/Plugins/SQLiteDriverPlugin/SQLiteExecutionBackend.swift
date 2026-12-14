@@ -429,7 +429,7 @@ actor SQLiteLocalBackend: SQLiteExecutionBackend {
                 added = .empty
             } else {
                 added = try SQLiteAuthorizerPolicy.extensionNames(on: db) {
-                    try loadExtensions(extensions, into: db)
+                    try Self.loadExtensions(extensions, into: db)
                 }
             }
         } catch {
@@ -446,7 +446,7 @@ actor SQLiteLocalBackend: SQLiteExecutionBackend {
         localCanceller.setHandle(db)
     }
 
-    private func loadExtensions(_ extensions: [LoadableExtension], into db: OpaquePointer) throws {
+    private static func loadExtensions(_ extensions: [LoadableExtension], into db: OpaquePointer) throws {
         guard !extensions.isEmpty else { return }
         #if os(iOS)
         // The SDK's SQLite has no loader, and the iOS driver never passes a list.

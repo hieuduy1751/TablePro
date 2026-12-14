@@ -336,9 +336,9 @@ internal final class LibSSH2Tunnel: @unchecked Sendable {
             relays.isClosing = true
             return Array(relays.ids.values)
         }
+        let session = self.session
         relayIds.forEach { session.endRelay($0) }
 
-        let session = self.session
         let clients = self.clients
         let relayQueue = self.relayQueue
         let listenFD = self.listenFD

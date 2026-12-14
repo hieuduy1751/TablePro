@@ -34,7 +34,7 @@ extension TableHealthProvider {
         execute: (String) async throws -> QueryResult
     ) async throws -> TableHealthReport {
         var answered: [String: Result<QueryResult, any Error>] = [:]
-        func run(_ query: String) async throws -> QueryResult {
+        nonisolated(nonsending) func run(_ query: String) async throws -> QueryResult {
             if let answer = answered[query] { return try answer.get() }
             try Task.checkCancellation()
             do {

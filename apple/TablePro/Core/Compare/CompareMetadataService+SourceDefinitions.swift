@@ -88,12 +88,16 @@ internal extension CompareMetadataService {
         var reads: [RoutineSourceRead] = []
         for routine in routines {
             try Task.checkCancellation()
+            var scope: (() async throws -> PluginStatementScope?)?
+            if readsCreationScopes {
+                scope = { try await plugin.fetchRoutineCreationScope(routine) }
+            }
             reads.append(try await definitionRead(
                 name: routine.name,
                 kind: routine.kind == .procedure ? .procedure : .function,
                 schema: routine.schema ?? schema,
                 signature: routine.argumentSignature,
-                creationScope: readsCreationScopes ? { try await plugin.fetchRoutineCreationScope(routine) } : nil
+                creationScope: scope
             ) {
                 try await plugin.fetchRoutineDDL(routine)
             })
@@ -112,12 +116,16 @@ internal extension CompareMetadataService {
         var reads: [RoutineSourceRead] = []
         for (trigger, owningTable) in listed {
             try Task.checkCancellation()
+            var scope: (() async throws -> PluginStatementScope?)?
+            if readsCreationScopes {
+                scope = { try await plugin.fetchTriggerCreationScope(trigger) }
+            }
             reads.append(try await definitionRead(
                 name: trigger.name,
                 kind: .trigger,
                 schema: trigger.schema ?? schema,
                 signature: trigger.table ?? owningTable,
-                creationScope: readsCreationScopes ? { try await plugin.fetchTriggerCreationScope(trigger) } : nil
+                creationScope: scope
             ) {
                 if let definition = trigger.definition, StatementBlank.hasContent(definition) {
                     return definition

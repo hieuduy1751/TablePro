@@ -40,7 +40,7 @@ extension PluginMetadataRegistry {
         // libSQL and Turso share this dialect, but only D1 refuses a LIKE pattern past 50 bytes, as its plugin says.
         let cloudflareD1Dialect = d1Dialect.withLikePatternByteLimit(50)
 
-        return [
+        var defaults: [(typeId: String, snapshot: PluginMetadataSnapshot)] = [
             ("MongoDB", PluginMetadataSnapshot(
                 displayName: "MongoDB", iconName: "mongodb-icon", defaultPort: 27_017,
                 requiresAuthentication: false, supportsForeignKeys: false, supportsSchemaEditing: true,
@@ -1122,13 +1122,25 @@ extension PluginMetadataRegistry {
                     tagline: String(localized: "Distributed SQLite by Turso")
                 )
             )),
-        ] + tursoPluginDefaults(dialect: d1Dialect, columnTypes: d1ColumnTypes)
-            + duckdbPluginDefaults(dialect: duckdbDialect, columnTypes: duckdbColumnTypes)
-            + cloudPluginDefaults() + elasticsearchPluginDefaults() + surrealDBPluginDefaults()
-            + kafkaPluginDefaults() + typesensePluginDefaults() + r2SQLPluginDefaults()
-            + weaviatePluginDefaults() + hanaPluginDefaults() + firebasePluginDefaults() + bigtablePluginDefaults()
-            + neo4jPluginDefaults()
-            + trinoPluginDefaults() + memcachedPluginDefaults() + qdrantPluginDefaults() + influxDBPluginDefaults()
+        ]
+        defaults += tursoPluginDefaults(dialect: d1Dialect, columnTypes: d1ColumnTypes)
+        defaults += duckdbPluginDefaults(dialect: duckdbDialect, columnTypes: duckdbColumnTypes)
+        defaults += cloudPluginDefaults()
+        defaults += elasticsearchPluginDefaults()
+        defaults += surrealDBPluginDefaults()
+        defaults += kafkaPluginDefaults()
+        defaults += typesensePluginDefaults()
+        defaults += r2SQLPluginDefaults()
+        defaults += weaviatePluginDefaults()
+        defaults += hanaPluginDefaults()
+        defaults += firebasePluginDefaults()
+        defaults += bigtablePluginDefaults()
+        defaults += neo4jPluginDefaults()
+        defaults += trinoPluginDefaults()
+        defaults += memcachedPluginDefaults()
+        defaults += qdrantPluginDefaults()
+        defaults += influxDBPluginDefaults()
+        return defaults
     }
     // swiftlint:enable function_body_length
 }

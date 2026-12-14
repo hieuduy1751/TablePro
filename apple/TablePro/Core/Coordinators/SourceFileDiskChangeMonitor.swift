@@ -31,7 +31,11 @@ internal final class SourceFileDiskChangeMonitor {
     private var inFlight: Task<Void, Never>?
     private var needsAnotherPass = false
 
-    init(tabManager: QueryTabManager, readStamps: @escaping StampReader = SourceFileDiskChangeMonitor.readStampsOffMainActor) {
+    convenience init(tabManager: QueryTabManager) {
+        self.init(tabManager: tabManager, readStamps: Self.readStampsOffMainActor)
+    }
+
+    init(tabManager: QueryTabManager, readStamps: @escaping StampReader) {
         self.tabManager = tabManager
         self.readStamps = readStamps
     }

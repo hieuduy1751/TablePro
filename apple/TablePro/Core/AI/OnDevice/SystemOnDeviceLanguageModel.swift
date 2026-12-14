@@ -28,10 +28,16 @@ struct SystemOnDeviceLanguageModel: OnDeviceLanguageModel {
 
     var contextSize: Int {
         guard #available(macOS 26, *) else { return 0 }
+        #if compiler(>=6.3)
         return SystemLanguageModel.default.contextSize
+        #else
+        // The macOS 26.2 SDK predates the context-size API.
+        return 4_096
+        #endif
     }
 
     func tokenCount(for request: OnDeviceRequest) async -> Int {
+        #if compiler(>=6.3)
         if #available(macOS 26.4, *) {
             let model = SystemLanguageModel.default
             do {
@@ -42,6 +48,7 @@ struct SystemOnDeviceLanguageModel: OnDeviceLanguageModel {
                 Self.logger.warning("Token count failed, estimating: \(error.publicLogShape, privacy: .public)")
             }
         }
+        #endif
         return OnDeviceTokenBudget.estimatedTokens(in: request)
     }
 

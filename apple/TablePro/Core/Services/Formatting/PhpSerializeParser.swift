@@ -127,6 +127,10 @@ private struct Cursor {
     var index: Int = 0
     private var valuesRead = 0
 
+    init(bytes: [UInt8]) {
+        self.bytes = bytes
+    }
+
     var isAtEnd: Bool { index >= bytes.count }
 
     mutating func parseValue(depth: Int) -> PhpValue? {

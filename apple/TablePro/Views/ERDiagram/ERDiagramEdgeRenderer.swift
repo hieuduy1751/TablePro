@@ -123,10 +123,12 @@ enum ERDiagramEdgeRenderer {
                 for step in 1...toolTipSamples {
                     let t = CGFloat(step) / CGFloat(toolTipSamples)
                     let u = 1 - t
-                    segment(to: CGPoint(
-                        x: u * u * start.x + 2 * u * t * points[0].x + t * t * points[1].x,
-                        y: u * u * start.y + 2 * u * t * points[0].y + t * t * points[1].y
-                    ))
+                    let controlWeight = 2 * u * t
+                    let control = points[0]
+                    let end = points[1]
+                    let x: CGFloat = u * u * start.x + controlWeight * control.x + t * t * end.x
+                    let y: CGFloat = u * u * start.y + controlWeight * control.y + t * t * end.y
+                    segment(to: CGPoint(x: x, y: y))
                 }
             case .addCurveToPoint:
                 let start = current

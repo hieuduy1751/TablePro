@@ -47,7 +47,7 @@ public struct MCPServerConfiguration: Codable, Equatable, Identifiable, Sendable
             return toolNamespace + remoteName
         }
         let tag = "_" + Self.nameTag(remoteName)
-        return toolNamespace + allowed.prefix(budget - tag.count) + tag
+        return toolNamespace + String(allowed.prefix(budget - tag.count)) + tag
     }
 
     private static func isToolNameScalar(_ scalar: Unicode.Scalar) -> Bool {

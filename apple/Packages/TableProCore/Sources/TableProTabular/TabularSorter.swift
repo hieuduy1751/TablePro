@@ -165,8 +165,9 @@ public enum TabularSorter {
         }
         while runs.count > 1 {
             try Task.checkCancellation()
-            let pairs = stride(from: 0, to: runs.count, by: 2).map { index in
-                (runs[index], index + 1 < runs.count ? runs[index + 1] : [])
+            let pairs = stride(from: 0, to: runs.count, by: 2).map { index -> ([Int], [Int]) in
+                let right = index + 1 < runs.count ? runs[index + 1] : [Int]()
+                return (runs[index], right)
             }
             runs = try await withThrowingTaskGroup(of: (Int, [Int]).self) { group in
                 for (index, pair) in pairs.enumerated() {

@@ -346,7 +346,7 @@ struct TableRows: Sendable {
             exportPolicy = policy
             exportTable = table
         }
-        let added = incoming.styles.filter { column, _ in column < columns.count && !masks.isMasked(column) }
+        let added = incoming.styles.filter { column, _ in column < self.columns.count && !masks.isMasked(column) }
         guard !added.isEmpty || policy != nil else { return .none }
         let addedMasks = ColumnMasks(styles: added)
         for index in rows.indices {
