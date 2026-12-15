@@ -132007,6 +132007,10 @@
         }
       }
     },
+    "Inferred from column names" : {
+      "extractionState" : "manual",
+      "generatesSymbol" : false
+    },
     "Infinity" : {
       "extractionState" : "manual",
       "generatesSymbol" : false

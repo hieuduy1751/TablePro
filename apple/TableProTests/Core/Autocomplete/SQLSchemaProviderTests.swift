@@ -1385,6 +1385,30 @@ extension SQLSchemaProviderTests {
         #expect(recorder.calls.isEmpty)
     }
 
+    @Test("Automatic JOIN completion shows columns while a foreign key read is pending")
+    func joinColumnsWhileForeignKeysLoad() async throws {
+        let gate = AsyncGate()
+        let source = SQLSchemaProvider.ColumnMetadataSource(
+            fetchColumns: { _, _ in [TestFixtures.makeColumnInfo(name: "id")] },
+            fetchAllColumns: { [:] },
+            fetchForeignKeys: { _, _ in
+                await gate.wait()
+                return []
+            }
+        )
+        let schemaProvider = SQLSchemaProvider(metadataSource: source)
+        let provider = SQLCompletionProvider(schemaProvider: schemaProvider, databaseType: .postgresql)
+        let text = "select * from plans join plan_limits on "
+
+        let result = await BoundedCall.result(within: .seconds(2)) {
+            await provider.completionSession(text: text, cursorPosition: text.utf16.count, suppressesEmptyPrefix: true)
+        }
+        await gate.open()
+
+        let session = try #require(result)
+        #expect(Set(session.items.filter { $0.kind == .column }.map(\.label)) == ["plans.id", "plan_limits.id"])
+    }
+
     @Test("A join's ON offers the condition from the cached keys")
     func joinConditionThroughTheProvider() async {
         let source = SQLSchemaProvider.ColumnMetadataSource(
@@ -1400,7 +1424,11 @@ extension SQLSchemaProviderTests {
         let provider = SQLCompletionProvider(schemaProvider: schemaProvider)
         let text = "SELECT * FROM orders o JOIN order_items i ON "
 
-        let (items, _) = await provider.getCompletions(text: text, cursorPosition: (text as NSString).length)
+        _ = await schemaProvider.foreignKeys(of: "orders")
+        _ = await schemaProvider.foreignKeys(of: "order_items")
+        let items = await provider.completionSession(
+            text: text, cursorPosition: text.utf16.count, suppressesEmptyPrefix: true
+        ).items
 
         #expect(items.first?.label == "o.id = i.order_id AND o.tenant_id = i.tenant_id")
         #expect(items.first?.kind == .joinCondition)

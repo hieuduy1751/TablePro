@@ -11,6 +11,7 @@ struct StubCatalog: SQLCompletionCatalog {
     var schemas: [String] = []
     var schemaTables: [String: [String]] = [:]
     var keys: [String: [SQLCompletionForeignKey]] = [:]
+    var joinColumnMetadata: [String: [SQLJoinColumn]] = [:]
     // Like the apps' catalogs: two tables in scope qualify every column.
     var qualifiesInScope = false
     // Like the iOS catalog, which quotes a mixed-case name itself because nothing spells it later.
@@ -65,6 +66,11 @@ struct StubCatalog: SQLCompletionCatalog {
         (columns[tableName.lowercased()] ?? []).map { SQLCompletionItem.column($0, dataType: nil, tableName: tableName) }
     }
 
+    func joinColumns(of tableName: String, schema: String?) -> [SQLJoinColumn] {
+        let name = tableName.lowercased()
+        return joinColumnMetadata[name] ?? (columns[name] ?? []).map { SQLJoinColumn(name: $0) }
+    }
+
     func tableCompletionItems() -> [SQLCompletionItem] {
         onTableRead?()
         return tables.map { SQLCompletionItem.table($0, isView: views.contains($0)) }
@@ -99,6 +105,8 @@ struct StubCatalog: SQLCompletionCatalog {
                         label: "\(reference.identifier).\(column.label)",
                         kind: .column,
                         insertText: writtenText(of: SQLCompletionIdentifier(parts)),
+                        detail: column.detail,
+                        documentation: column.documentation,
                         identifier: SQLCompletionIdentifier(parts)
                     )
                     item.isQualifiedReference = true

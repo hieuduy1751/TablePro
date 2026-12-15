@@ -16,8 +16,11 @@ public protocol SQLCompletionCatalog: Sendable {
     func allowedValues(forColumn column: String, in references: [TableReference]) async -> [String]
     func allColumnsInScope(for references: [TableReference]) async -> [SQLCompletionItem]
     func allColumnsFromCachedTables() async -> [SQLCompletionItem]
+    func joinColumns(of tableName: String, schema: String?) async -> [SQLJoinColumn]
     // The table's own keys, none pointing outside its schema.
     func foreignKeys(of tableName: String, schema: String?) async -> [SQLCompletionForeignKey]
+    // Catalogs with on-demand reads can return what is ready and start filling their cache.
+    func availableForeignKeys(of tableName: String, schema: String?) async -> [SQLCompletionForeignKey]
     // For a surface that spells nothing after ranking; nil leaves the name as stored and written.
     func writtenText(of identifier: SQLCompletionIdentifier) -> String?
 }
@@ -29,7 +32,15 @@ public extension SQLCompletionCatalog {
 
     func tableNameIndex() async -> SQLCompletionNameIndex? { nil }
 
+    func joinColumns(of tableName: String, schema: String?) async -> [SQLJoinColumn] {
+        await columnCompletionItems(for: tableName, schema: schema).map { SQLJoinColumn(name: $0.label) }
+    }
+
     func foreignKeys(of tableName: String, schema: String?) async -> [SQLCompletionForeignKey] { [] }
+
+    func availableForeignKeys(of tableName: String, schema: String?) async -> [SQLCompletionForeignKey] {
+        await foreignKeys(of: tableName, schema: schema)
+    }
 
     func writtenText(of identifier: SQLCompletionIdentifier) -> String? { nil }
 }

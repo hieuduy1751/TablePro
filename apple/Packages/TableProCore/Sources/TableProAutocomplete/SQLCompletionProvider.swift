@@ -83,7 +83,7 @@ public final class SQLCompletionProvider: Sendable {
         }
 
         let limit = maxSuggestions(for: context.clauseType)
-        let candidates = await getCandidates(for: context)
+        let candidates = await getCandidates(for: context, waitsForForeignKeys: !suppressesEmptyPrefix)
         guard !Task.isCancelled else {
             return SQLCompletionSession(items: [], candidates: [], context: context, candidatesTruncated: false)
         }
@@ -133,7 +133,8 @@ public final class SQLCompletionProvider: Sendable {
 
     // In emission order. The catalog's table list stays a segment of its own, so the caller never copies it.
     private func getCandidates( // swiftlint:disable:this function_body_length
-        for context: SQLContext
+        for context: SQLContext,
+        waitsForForeignKeys: Bool
     ) async -> [CandidateSegment] {
         var segments: [CandidateSegment] = []
         var items: [SQLCompletionItem] = []
@@ -154,9 +155,11 @@ public final class SQLCompletionProvider: Sendable {
                     }
                 }
                 if let tableName = await catalog.resolveAlias(dotPrefix, in: context.tableReferences) {
-                    let schema = context.tableReferences.first {
+                    let matching = context.tableReferences.filter {
                         $0.tableName.caseInsensitiveCompare(tableName) == .orderedSame
-                    }?.schema
+                    }
+                    let reference = matching.first { $0.identifier.caseInsensitiveCompare(dotPrefix) == .orderedSame }
+                    let schema = (reference ?? matching.first)?.schema
                     items = await catalog.columnCompletionItems(for: tableName, schema: schema)
                 }
             }
@@ -247,9 +250,14 @@ public final class SQLCompletionProvider: Sendable {
             }
 
         case .on:
-            items += await joinConditionItems(for: context.joinScope)
+            var columns = await qualifiedColumnItems(for: context.tableReferences)
+            if let scope = context.joinScope {
+                items += await joinConditionItems(for: scope, waitsForForeignKeys: waitsForForeignKeys)
+            } else if let comparison = context.joinComparison {
+                await prioritizeJoinCounterparts(of: comparison, in: &columns)
+            }
             items += await allowedValueItems(for: context)
-            items += await qualifiedColumnItems(for: context.tableReferences)
+            items += columns
             items += SQLKeywords.operatorItems()
             items += dialectOperatorItems()
             items += filterKeywords([
@@ -560,12 +568,25 @@ public final class SQLCompletionProvider: Sendable {
     // offered once and with the catalog's spelling.
     private func qualifiedColumnItems(for references: [TableReference]) async -> [SQLCompletionItem] {
         var items = await columnItems(for: references)
+        if !items.isEmpty, items.allSatisfy(\.isQualifiedReference) {
+            for index in items.indices {
+                items[index].sortPriority = min(items[index].sortPriority, Self.qualifiedColumnPriority)
+            }
+            return items
+        }
         var indexByLabel: [String: Int] = [:]
         for (index, item) in items.enumerated() where item.kind == .column && indexByLabel[item.label] == nil {
             indexByLabel[item.label] = index
         }
         for ref in references {
-            let cols = await catalog?.columnCompletionItems(for: ref.tableName, schema: ref.schema) ?? []
+            let cols = ref.isDerived
+                ? await derivedColumns(of: ref).map {
+                    SQLCompletionItem.column(
+                        $0, dataType: nil, tableName: ref.identifier,
+                        identifier: SQLCompletionIdentifier([.statement($0, quoted: false)])
+                    )
+                }
+                : await catalog?.columnCompletionItems(for: ref.tableName, schema: ref.schema) ?? []
             for col in cols {
                 let label = "\(ref.identifier).\(col.label)"
                 if let index = indexByLabel[label] {
@@ -578,9 +599,9 @@ public final class SQLCompletionProvider: Sendable {
                     kind: .column,
                     insertText: catalog?.writtenText(of: SQLCompletionIdentifier(parts)) ?? "\(ref.identifier).\(col.insertText)",
                     detail: col.detail,
-                    documentation: "Column from \(ref.tableName)",
+                    documentation: col.documentation,
                     sortPriority: Self.qualifiedColumnPriority,
-                    identifier: col.identifier.map { SQLCompletionIdentifier([Self.qualifierPart(for: ref)] + $0.parts) }
+                    identifier: SQLCompletionIdentifier(parts)
                 )
                 item.isQualifiedReference = true
                 indexByLabel[label] = items.count
@@ -592,26 +613,49 @@ public final class SQLCompletionProvider: Sendable {
 
     private static let qualifiedColumnPriority = 80
 
-    private func joinConditionItems(for scope: SQLJoinScope?) async -> [SQLCompletionItem] {
-        guard let scope, let catalog else { return [] }
-        let joined = await joinSide(scope.joined, in: catalog)
-        var earlier: [SQLJoinConditions.Side] = []
-        for reference in scope.earlier {
-            earlier.append(await joinSide(reference, in: catalog))
-        }
+    private func joinConditionItems(for scope: SQLJoinScope, waitsForForeignKeys: Bool) async -> [SQLCompletionItem] {
+        guard let catalog else { return [] }
+        let conditions = await joinConditions(for: scope, in: catalog, waitsForForeignKeys: waitsForForeignKeys)
         var seen = Set<String>()
-        return SQLJoinConditions.conditions(joined: joined, earlier: earlier).compactMap { condition in
+        return conditions.compactMap { condition in
             let item = joinConditionItem(condition, joined: scope.joined, catalog: catalog)
             return seen.insert(item.label).inserted ? item : nil
         }
     }
 
-    private func joinSide(_ reference: TableReference, in catalog: any SQLCompletionCatalog) async -> SQLJoinConditions.Side {
-        SQLJoinConditions.Side(
-            reference: reference,
-            keys: await catalog.foreignKeys(of: reference.tableName, schema: reference.schema),
-            columns: await catalog.columnCompletionItems(for: reference.tableName, schema: reference.schema).map(\.label)
-        )
+    private func joinConditions(
+        for scope: SQLJoinScope, in catalog: any SQLCompletionCatalog, waitsForForeignKeys: Bool
+    ) async -> [SQLJoinConditions.Condition] {
+        func side(_ reference: TableReference) async -> SQLJoinConditions.Side {
+            let columns = await catalog.joinColumns(of: reference.tableName, schema: reference.schema)
+            let keys = waitsForForeignKeys
+                ? await catalog.foreignKeys(of: reference.tableName, schema: reference.schema)
+                : await catalog.availableForeignKeys(of: reference.tableName, schema: reference.schema)
+            return SQLJoinConditions.Side(reference: reference, keys: keys, columns: columns)
+        }
+        let joined = await side(scope.joined)
+        var earlier: [SQLJoinConditions.Side] = []
+        for reference in scope.earlier { earlier.append(await side(reference)) }
+        return SQLJoinConditions.conditions(joined: joined, earlier: earlier)
+    }
+
+    private func prioritizeJoinCounterparts(of comparison: SQLJoinComparison, in items: inout [SQLCompletionItem]) async {
+        guard let catalog else { return }
+        let joined = comparison.scope.joined
+        let conditions = await joinConditions(for: comparison.scope, in: catalog, waitsForForeignKeys: false)
+        var counterparts = Set<String>()
+        for condition in conditions {
+            for pair in condition.columns {
+                if comparison.reference == condition.earlier, comparison.matches(pair.earlier) {
+                    counterparts.insert("\(joined.identifier).\(pair.joined)")
+                } else if comparison.reference == joined, comparison.matches(pair.joined) {
+                    counterparts.insert("\(condition.earlier.identifier).\(pair.earlier)")
+                }
+            }
+        }
+        for index in items.indices where items[index].isQualifiedReference && counterparts.contains(items[index].label) {
+            items[index].sortPriority = min(items[index].sortPriority, 20)
+        }
     }
 
     private func joinConditionItem(
@@ -626,11 +670,13 @@ public final class SQLCompletionProvider: Sendable {
             )
         }
         let written = { (name: SQLCompletionIdentifier) in catalog.writtenText(of: name) ?? name.plainText }
+        let isInferred = condition.constraintName == nil
         return SQLCompletionItem(
             label: SQLCompletionColumnPair.condition(pairs.map { (left: $0.left.plainText, right: $0.right.plainText) }),
             kind: .joinCondition,
             insertText: SQLCompletionColumnPair.condition(pairs.map { (left: written($0.left), right: written($0.right)) }),
-            detail: condition.constraintName.isEmpty ? nil : condition.constraintName,
+            detail: isInferred ? String(localized: "Inferred from column names") : condition.constraintName.flatMap { $0.isEmpty ? nil : $0 },
+            sortPriority: isInferred ? 20 : nil,
             columnPairs: pairs
         )
     }
@@ -904,7 +950,7 @@ public final class SQLCompletionProvider: Sendable {
 
         // With nothing typed and tables in scope, tables lead in an operand slot (`... JOIN |`) and keywords lead at
         // a clause transition (`FROM users |`).
-        if prefixIsEmpty && !context.tableReferences.isEmpty && !context.isAfterComma {
+        if prefixIsEmpty && !context.tableReferences.isEmpty && !context.isAfterComma && !context.expectsJoinColumn {
             if context.expectsObjectName {
                 if kind == .table || kind == .view || kind == .schema {
                     score -= 300

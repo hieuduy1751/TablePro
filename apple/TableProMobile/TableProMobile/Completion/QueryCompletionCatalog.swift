@@ -150,6 +150,12 @@ actor QueryCompletionCatalog: SQLCompletionCatalog {
         }
     }
 
+    func joinColumns(of tableName: String, schema: String?) async -> [SQLJoinColumn] {
+        await columns(of: tableName, schema: schema).map {
+            SQLJoinColumn(name: $0.name, type: $0.typeName, isPrimaryKey: $0.isPrimaryKey)
+        }
+    }
+
     func tableCompletionItems() -> [SQLCompletionItem] {
         if let cachedTableItems { return cachedTableItems }
         let items = tables.map { tableItem($0) }

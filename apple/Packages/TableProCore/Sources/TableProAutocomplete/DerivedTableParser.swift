@@ -454,6 +454,18 @@ struct DerivedTableParser {
         let alias: String?
         // Whether the name the statement exposes it by, the alias or else the table, was quoted.
         let isQuoted: Bool
+        var isDerived = false
+
+        func reference(among references: [TableReference]) -> TableReference {
+            let reference = references.first { $0.tableName == table && $0.alias == alias && $0.schema == schema }
+            if let projection = reference?.derivedProjection {
+                return TableReference(tableName: table, alias: alias, schema: schema, projection: projection, isIdentifierQuoted: isQuoted)
+            }
+            return TableReference(
+                tableName: table, alias: alias, schema: schema,
+                derivedColumns: reference?.derivedColumns ?? (isDerived ? [] : nil), isIdentifierQuoted: isQuoted
+            )
+        }
     }
 
     private struct FromItemNames {
@@ -463,6 +475,13 @@ struct DerivedTableParser {
         let end: Int
     }
 
+    struct JoinOperands {
+        let joined: [JoinSource]
+        let earlier: [JoinSource]
+        let joinsStoredTable: Bool
+        let startsCondition: Bool
+    }
+
     // Walking back from an ON, a clause word means it belongs to no FROM list, as in CREATE INDEX, GRANT or a trigger.
     private static let joinScopeBreakers: Set<String> = [
         "SELECT", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH", "SET", "VALUES", "RETURNING", "INTO",
@@ -470,12 +489,12 @@ struct DerivedTableParser {
         "DROP", "GRANT", "REVOKE"
     ]
 
-    // Set only when the ON is the token right before `cursor` and follows a table joined by JOIN. The earlier tables
-    // are the ones before it since the last comma of its FROM list or join group, which is all such an ON may name.
-    func joinScope(in stream: SQLTokenStream, cursor: Int) -> (joined: JoinSource, earlier: [JoinSource])? {
-        guard let on = stream.tokens.lastIndex(where: { $0.range.location < cursor }), stream.isWord(on, "ON"),
+    // The operands of this ON end at its JOIN, even if the rest of the statement names more tables.
+    func joinOperands(in stream: SQLTokenStream, cursor: Int) -> JoinOperands? {
+        guard let last = stream.tokens.lastIndex(where: { $0.range.location < cursor }),
+              let on = joinOn(atOrBefore: last, in: stream),
               stream.kind(on - 1) != .comma, !stream.isWord(on - 1, in: Self.joinWords),
-              let start = joinListStart(before: on, cursor: cursor, in: stream) else { return nil }
+              let start = joinListStart(before: on, cursor: stream.tokens[on].range.location, in: stream) else { return nil }
         var earlier: [JoinSource] = []
         var isJoined = false
         var index = start
@@ -483,9 +502,10 @@ struct DerivedTableParser {
             let item = fromItemNames(at: index, to: on, in: stream)
             let next = nextFromItem(after: item.end, to: on, in: stream).index
             guard next < on else {
-                guard isJoined, item.isTable, let joined = item.sources.first,
-                      firstTopLevel(["ON"], from: item.end, to: on, in: stream) == nil else { return nil }
-                return (joined, Array(earlier.reversed()))
+                guard isJoined, firstTopLevel(["ON"], from: item.end, to: on, in: stream) == nil else { return nil }
+                return JoinOperands(
+                    joined: item.sources, earlier: earlier, joinsStoredTable: item.isTable, startsCondition: on == last
+                )
             }
             if stream.kind(next - 1) == .comma {
                 earlier = []
@@ -495,6 +515,26 @@ struct DerivedTableParser {
                 isJoined = stream.isWord(next - 1, "JOIN") || stream.isWord(next - 1, "STRAIGHT_JOIN")
             }
             index = next
+        }
+        return nil
+    }
+
+    private func joinOn(atOrBefore last: Int, in stream: SQLTokenStream) -> Int? {
+        var index = last
+        while index >= 0 {
+            let token = stream.tokens[index]
+            if token.kind == .closeParen, token.partner >= 0 {
+                index = token.partner - 1
+                continue
+            }
+            if token.kind == .openParen, isStatementBody(index, in: stream) { return nil }
+            if token.kind == .word, stream.kind(index - 1) != .dot {
+                if token.upper == "ON" { return index }
+                if token.upper == "FROM" || Self.joinScopeBreakers.contains(token.upper) || Self.joinWords.contains(token.upper) {
+                    return nil
+                }
+            }
+            index -= 1
         }
         return nil
     }
@@ -539,9 +579,8 @@ struct DerivedTableParser {
         guard index < end else { return FromItemNames(sources: [], isTable: false, end: end) }
         if stream.kind(index) == .openParen {
             let close = stream.after(index) - 1
-            guard !isQueryBody(index, in: stream) else {
-                return FromItemNames(sources: [], isTable: false, end: alias(after: close, in: stream)?.end ?? close + 1)
-            }
+            if let aliased = aliasedFromItem(after: close, in: stream) { return aliased }
+            guard !isQueryBody(index, in: stream) else { return FromItemNames(sources: [], isTable: false, end: close + 1) }
             return FromItemNames(sources: groupNames(from: index + 1, to: min(close, end), in: stream), isTable: false, end: close + 1)
         }
         guard let path = path(at: index, to: end, in: stream) else {
@@ -550,7 +589,7 @@ struct DerivedTableParser {
         index = path.end
         if stream.kind(index) == .openParen {
             let close = stream.after(index) - 1
-            return FromItemNames(sources: [], isTable: false, end: alias(after: close, in: stream)?.end ?? close + 1)
+            return aliasedFromItem(after: close, in: stream) ?? FromItemNames(sources: [], isTable: false, end: close + 1)
         }
         if stream.kind(index) == .star { index += 1 }
         var source = JoinSource(table: path.table, schema: path.schema, alias: nil, isQuoted: path.isQuoted)
@@ -562,6 +601,13 @@ struct DerivedTableParser {
             index = alias.end
         }
         return FromItemNames(sources: [source], isTable: true, end: index)
+    }
+
+    private func aliasedFromItem(after close: Int, in stream: SQLTokenStream) -> FromItemNames? {
+        guard let alias = alias(after: close, in: stream) else { return nil }
+        let index = stream.isWord(close + 1, "AS") ? close + 2 : close + 1
+        let source = JoinSource(table: alias.name, schema: nil, alias: alias.name, isQuoted: stream.kind(index) == .quoted, isDerived: true)
+        return FromItemNames(sources: [source], isTable: false, end: alias.end)
     }
 
     private func groupNames(from start: Int, to end: Int, in stream: SQLTokenStream) -> [JoinSource] {

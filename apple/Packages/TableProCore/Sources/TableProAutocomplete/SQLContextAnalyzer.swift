@@ -133,6 +133,8 @@ public struct SQLContext: Sendable {
     // Non-nil only at an empty slot. Names on both sides already belong to this INSERT.
     public fileprivate(set) var insertColumnSlot: [SQLCompletionIdentifier.Part]?
     public let joinScope: SQLJoinScope?    // Right after the ON of a join
+    fileprivate(set) var expectsJoinColumn = false
+    fileprivate(set) var joinComparison: SQLJoinComparison?
 
     public init(
         clauseType: SQLClauseType,
@@ -395,11 +397,28 @@ public final class SQLContextAnalyzer: Sendable {
                 writtenTable($0, among: tableReferences)
             }
             : nil
-        let joinScope = resolution.clause == .on && dotPrefix == nil && quotedName == nil && !isCastTarget
-            ? Self.derivedTableParser.joinScope(in: tokens, cursor: clauseEnd).flatMap {
-                SQLJoinScope($0, references: tableReferences, cteNames: cteNames)
+        var joinScope: SQLJoinScope?
+        var joinComparison: SQLJoinComparison?
+        var expectsJoinColumn = false
+        if resolution.clause == .on, !isCastTarget,
+           let operands = Self.derivedTableParser.joinOperands(in: tokens, cursor: clauseEnd) {
+            let earlier = operands.earlier.map { $0.reference(among: tableReferences) }
+            let joined = operands.joined.map { $0.reference(among: tableReferences) }
+            tableReferences = earlier + joined
+            expectsJoinColumn = operands.startsCondition || comparisonColumn != nil
+            if dotPrefix == nil, quotedName == nil, operands.joinsStoredTable,
+               let table = joined.first, !table.isDerived {
+                let stored = Array(earlier.reversed().filter { !$0.isDerived })
+                if !stored.isEmpty {
+                    let scope = SQLJoinScope(joined: table, earlier: stored)
+                    if operands.startsCondition {
+                        joinScope = scope
+                    } else if comparisonColumn != nil {
+                        joinComparison = SQLJoinComparison(scope: scope, in: tokens, before: clauseEnd)
+                    }
+                }
             }
-            : nil
+        }
 
         var context = SQLContext(
             clauseType: isCastTarget ? .castTarget : resolution.clause,
@@ -421,6 +440,8 @@ public final class SQLContextAnalyzer: Sendable {
             targetTable: targetTable,
             joinScope: joinScope
         )
+        context.expectsJoinColumn = expectsJoinColumn
+        context.joinComparison = joinComparison
         if context.clauseType == .insertColumns, prefix.isEmpty, quotedName == nil, dotPrefix == nil {
             context.insertColumnSlot = Self.insertColumnSlot(in: tokens, at: cursor)
         }

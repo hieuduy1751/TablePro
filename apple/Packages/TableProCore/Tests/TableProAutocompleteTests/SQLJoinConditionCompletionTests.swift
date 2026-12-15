@@ -41,12 +41,27 @@ struct SQLJoinConditionCompletionTests {
         )
     }
 
+    private static func plans(referenceType: String = "varchar(100)") -> StubCatalog {
+        var catalog = StubCatalog(
+            tables: ["plans", "plan_limits"], columns: ["plans": ["id"], "plan_limits": ["id", "plan_id"]]
+        )
+        catalog.qualifiesInScope = true
+        catalog.joinColumnMetadata = [
+            "plans": [SQLJoinColumn(name: "id", type: "character varying(255)", isPrimaryKey: true)],
+            "plan_limits": [
+                SQLJoinColumn(name: "id", type: "varchar", isPrimaryKey: true),
+                SQLJoinColumn(name: "plan_id", type: referenceType),
+            ],
+        ]
+        return catalog
+    }
+
     // `|` marks the cursor.
     private func items(_ marked: String, catalog: StubCatalog? = nil) async -> [SQLCompletionItem] {
         let provider = SQLCompletionProvider(catalog: catalog ?? Self.shop, grammar: .engine("SQLite"), vocabulary: .generic)
         let marker = (marked as NSString).range(of: "|")
         let text = (marked as NSString).replacingCharacters(in: marker, with: "")
-        return await provider.completionSession(text: text, cursorPosition: marker.location).items
+        return await provider.completionSession(text: text, cursorPosition: marker.location, suppressesEmptyPrefix: true).items
     }
 
     private func conditions(_ marked: String, catalog: StubCatalog? = nil) async -> [String] {
@@ -148,7 +163,81 @@ struct SQLJoinConditionCompletionTests {
         #expect(await conditions("SELECT * FROM orders o JOIN customers c ON |", catalog: catalog) == ["o.customer_id = c.id"])
     }
 
+    @Test("A compatible reference named after the target table offers the whole condition", arguments: [
+        ("SELECT * FROM plans JOIN plan_limits ON |", "plans.id = plan_limits.plan_id"),
+        ("SELECT * FROM plan_limits l JOIN plans p ON |", "l.plan_id = p.id"),
+    ])
+    func inferredJoinCondition(_ marked: String, _ condition: String) async {
+        let items = await items(marked, catalog: Self.plans())
+        #expect(items.first?.kind == .joinCondition)
+        #expect(items.first?.insertText == condition)
+        #expect(items.first?.detail != nil)
+        #expect(items.filter { $0.kind == .joinCondition }.map(\.label) == [condition])
+    }
+
+    @Test("Matching ID names alone and a reference with an incompatible type do not imply a join")
+    func doesNotInferFromIncompatibleColumns() async {
+        let catalog = Self.plans(referenceType: "integer")
+        #expect(await conditions("SELECT * FROM plans JOIN plan_limits ON |", catalog: catalog).isEmpty)
+    }
+
+    @Test("A declared join between the tables takes precedence over an inferred condition")
+    func declaredJoinTakesPrecedence() async {
+        var catalog = Self.plans()
+        catalog.keys = ["plan_limits": [Self.key("plans_fk", ["plan_id"], "plans", ["id"])]]
+        let items = await items("SELECT * FROM plans JOIN plan_limits ON |", catalog: catalog)
+        #expect(items.first?.detail == "plans_fk")
+        #expect(items.filter { $0.kind == .joinCondition }.count == 1)
+    }
+
+    @Test("After a qualified key and equals, the matching column from the other table leads", arguments: [
+        ("SELECT * FROM plans JOIN plan_limits ON plans.id = |", "plan_limits.plan_id"),
+        ("SELECT * FROM plans p JOIN plan_limits l ON l.plan_id = |", "p.id"),
+    ])
+    func inferredRightHandColumn(_ marked: String, _ column: String) async {
+        let items = await items(marked, catalog: Self.plans())
+        #expect(items.first?.label == column)
+        #expect(items.first?.insertText == column)
+        #expect(items.first?.kind == .column)
+        #expect(!items.contains { $0.kind == .joinCondition })
+    }
+
     // MARK: - The qualified columns of the same ON
+
+    @Test("An empty JOIN operand offers qualified columns from both sides without a foreign key", arguments: [
+        "select * from plans join plan_limits on |",
+        "select * from plans join plan_limits on plans.id = |",
+    ])
+    func qualifiedColumnsWithoutForeignKey(_ marked: String) async throws {
+        var catalog = StubCatalog(
+            tables: ["plans", "plan_limits"],
+            columns: ["plans": ["id", "billing_interval_unit"], "plan_limits": ["id", "plan_id"]]
+        )
+        catalog.qualifiesInScope = true
+        let items = await items(marked, catalog: catalog)
+        let columns = Array(items.prefix(4))
+        #expect(Set(columns.map(\.label)) == ["plans.id", "plans.billing_interval_unit", "plan_limits.id", "plan_limits.plan_id"])
+        #expect(columns.allSatisfy { $0.kind == .column && $0.isQualifiedReference && $0.insertText == $0.label })
+        #expect(items.filter { $0.kind == .column }.count == 4)
+        let id = try #require(columns.first { $0.label == "plans.id" })
+        #expect(id.documentation == "Column from plans")
+    }
+
+    @Test("The current ON sees its operands and the other tables in its join chain")
+    func currentJoinColumns() async {
+        let marked = "SELECT * FROM airports a, orders o JOIN customers c ON o.id = | JOIN payments p ON p.order_id = o.id"
+        let columns = await items(marked).filter(\.isQualifiedReference)
+        #expect(Set(columns.map(\.label)) == ["o.id", "o.customer_id", "o.tenant_id", "o.total", "c.id", "c.name"])
+    }
+
+    @Test("JOIN column completion includes projected columns and ignores their source tables")
+    func derivedJoinColumns() async {
+        let marked = "SELECT * FROM orders o JOIN (SELECT id AS cid FROM customers) c ON |"
+        let catalog = Self.shop
+        let columns = await items(marked, catalog: catalog).filter(\.isQualifiedReference)
+        #expect(Set(columns.map(\.label)) == ["o.id", "o.customer_id", "o.tenant_id", "o.total", "c.cid"])
+        #expect(catalog.keyReads.all.isEmpty)
+    }
 
     @Test("A column the catalog already qualifies is offered once, with the catalog's spelling")
     func qualifiedColumnOnce() async throws {

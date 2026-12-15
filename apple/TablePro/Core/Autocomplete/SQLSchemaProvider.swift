@@ -116,7 +116,11 @@ actor SQLSchemaProvider {
 
     // Keyed like the column cache and cleared with it, so a table's keys are read once per table list.
     private var foreignKeyCache: [ColumnCacheKey: [SQLCompletionForeignKey]] = [:]
-    private var foreignKeyTasks: [ColumnCacheKey: Task<[SQLCompletionForeignKey]?, Never>] = [:]
+    private struct ForeignKeyRead {
+        let id: UUID
+        let task: Task<[SQLCompletionForeignKey], Never>
+    }
+    private var foreignKeyTasks: [ColumnCacheKey: ForeignKeyRead] = [:]
 
     private var fieldPathCache: [ColumnCacheKey: [PluginFieldPath]] = [:]
     private var fieldPathTasks: [ColumnCacheKey: Task<[PluginFieldPath], Never>] = [:]
@@ -237,37 +241,49 @@ actor SQLSchemaProvider {
         }
     }
 
-    // Read after the ON of a join, never per keystroke: concurrent callers await the read in flight, and a failed read
-    // is kept as no keys until the table list is read again, so a catalog that refuses it is not asked on every key.
     func foreignKeys(of tableName: String, schema: String? = nil) async -> [SQLCompletionForeignKey] {
         let key = cacheKey(table: tableName, schema: schema)
         if let cached = foreignKeyCache[key] { return cached }
-        if let inFlight = foreignKeyTasks[key] { return await inFlight.value ?? [] }
-        guard connectionInfo?.type.supportsForeignKeys != false else { return [] }
+        let read = foreignKeyTasks[key] ?? startForeignKeyRead(for: key, tableName: tableName, schema: schema)
+        return await read?.task.value ?? []
+    }
+
+    // A slow key lookup should never hold up the qualified columns in the automatic popup.
+    func availableForeignKeys(of tableName: String, schema: String?) -> [SQLCompletionForeignKey] {
+        let key = cacheKey(table: tableName, schema: schema)
+        if let cached = foreignKeyCache[key] { return cached }
+        if foreignKeyTasks[key] == nil { _ = startForeignKeyRead(for: key, tableName: tableName, schema: schema) }
+        return []
+    }
+
+    private func startForeignKeyRead(for key: ColumnCacheKey, tableName: String, schema: String?) -> ForeignKeyRead? {
+        guard connectionInfo?.type.supportsForeignKeys != false, let fetch = metadataSource?.fetchForeignKeys else { return nil }
 
         let readSchema = schema.map { catalogSpelling(ofSchema: $0, isQuoted: false) ?? $0 }
-        let read: @Sendable () async throws -> [ForeignKeyInfo]
-        guard let fetch = metadataSource?.fetchForeignKeys else { return [] }
-        read = { try await fetch(tableName, readSchema) }
-
-        let task = Task<[SQLCompletionForeignKey]?, Never> {
+        let id = UUID()
+        let task = Task<[SQLCompletionForeignKey], Never> { [weak self] in
+            let keys: [SQLCompletionForeignKey]
             do {
-                let rows = try await read()
-                return Self.completionForeignKeys(rows)
+                keys = try await Self.completionForeignKeys(fetch(tableName, readSchema))
             } catch {
                 Self.logger.debug(
                     "[schema] foreign key read failed for completion: \(error.publicLogShape, privacy: .public)"
                 )
-                return nil
+                keys = []
             }
+            await self?.finishForeignKeyRead(keys, for: key, id: id)
+            return keys
         }
-        foreignKeyTasks[key] = task
-        let fetched = await task.value
-        guard foreignKeyTasks[key] == task else { return fetched ?? [] }
+        let read = ForeignKeyRead(id: id, task: task)
+        foreignKeyTasks[key] = read
+        return read
+    }
+
+    private func finishForeignKeyRead(_ keys: [SQLCompletionForeignKey], for key: ColumnCacheKey, id: UUID) {
+        // Only the current read may write back after the catalog changes. Cache failures until the next reload.
+        guard foreignKeyTasks[key]?.id == id else { return }
         foreignKeyTasks[key] = nil
-        let keys = fetched ?? []
         foreignKeyCache[key] = keys
-        return keys
     }
 
     private static func completionForeignKeys(_ rows: [ForeignKeyInfo]) -> [SQLCompletionForeignKey] {
@@ -869,6 +885,12 @@ actor SQLSchemaProvider {
                 defaultValue: column.defaultValue, comment: column.comment,
                 identifier: .catalog(column.name)
             )
+        }
+    }
+
+    func joinColumns(of tableName: String, schema: String?) async -> [SQLJoinColumn] {
+        await getColumns(for: tableName, schema: schema).map {
+            SQLJoinColumn(name: $0.name, type: $0.dataType, isPrimaryKey: $0.isPrimaryKey)
         }
     }
 
